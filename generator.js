@@ -1,5 +1,18 @@
-// Browser-side single-click Open Cube SAT Minesweeper generator + verifier.
-// Produces verified 37x42 boards starting 100% covered with (0, 0) highlighted.
+// Two-stage Random SAT -> Single-Click Minesweeper Compiler & Verifier.
+//
+// Stage 1 (generateRandomSAT):
+//   Samples a random planar exact-cardinality SAT formula over 6..8 variables
+//   and 5 clauses (mixing 1-in-3, 2-in-3, 1-in-4, 2-in-4, 3-in-4) with random
+//   literal signs. Filters for genuinely hard, non-redundant formulas:
+//     - CNF Unit Propagation forces 0 variables (UP = 0)
+//     - Strictly minimal (dropping any clause yields >= 2 solutions)
+//     - Either 1 unique local SAT solution (Pure SAT) or 2 local solutions
+//       uniquely separated by the global mine count.
+//
+// Stage 2 (compileSATToBoard):
+//   Compiles the generated SAT formula directly into a 100%-covered, landscape,
+//   single-click-solvable Minesweeper board (29x34 to 38x42) with (0, 0)
+//   highlighted, then verifies 0 leaks and 100% single-click cascade opening.
 (() => {
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -15,30 +28,280 @@
     return arr[Math.floor(rng() * arr.length)];
   }
 
-  function buildRawBoard(opts) {
-    const { c0U, m4, m5, m6, m7, rev5, rev7, sInit } = opts;
-    const dyN = 7, dyS = 13, dxW = 7, dxE = 10;
-    const padN = 8, padS = 8, padW = 12, padE = 12;
-    const H = padN + dyN + dyS + 1 + padS; // 37
-    const W = padW + dxW + dxE + 1 + padE; // 42
+  function combinations(arr, r) {
+    const out = [];
+    const cur = [];
+    function rec(start) {
+      if (cur.length === r) {
+        out.push(cur.slice());
+        return;
+      }
+      for (let i = start; i <= arr.length - (r - cur.length); i++) {
+        cur.push(arr[i]);
+        rec(i + 1);
+        cur.pop();
+      }
+    }
+    rec(0);
+    return out;
+  }
+
+  function cnfForClause(k, lits) {
+    const d = lits.length;
+    const cnf = [];
+    for (const sub of combinations(lits, k + 1)) {
+      cnf.push(sub.map((lit) => ({ v: lit.v, want: 1 - lit.s })));
+    }
+    for (const sub of combinations(lits, d - k + 1)) {
+      cnf.push(sub.map((lit) => ({ v: lit.v, want: lit.s })));
+    }
+    return cnf;
+  }
+
+  function runUnitProp(cnf, initMap) {
+    const a = new Map(initMap);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < cnf.length; i++) {
+        const cl = cnf[i];
+        let sat = false;
+        let un = null;
+        let unCount = 0;
+        for (let j = 0; j < cl.length; j++) {
+          const { v, want } = cl[j];
+          if (a.has(v)) {
+            if (a.get(v) === want) { sat = true; break; }
+          } else {
+            un = cl[j];
+            unCount++;
+          }
+        }
+        if (sat) continue;
+        if (unCount === 0) return null; // contradiction
+        if (unCount === 1) {
+          a.set(un.v, un.want);
+          changed = true;
+        }
+      }
+    }
+    return a;
+  }
+
+  // Subsets of outer edges {4,5,6,7} keeping every outer gate degree >= 3
+  const VALID_OUTER_SETS = [
+    [4, 5, 6, 7],
+    [4, 5, 6], [4, 5, 7], [4, 6, 7], [5, 6, 7],
+    [4, 6], [5, 7],
+  ];
+
+  // =========================================================================
+  // STAGE 1: Random Nontrivial SAT Problem Generator
+  // =========================================================================
+  function generateRandomSAT(rng) {
+    // Balance ~55% Pure SAT (1 unique local solution) and ~45% Global-Count SAT (2 local solutions)
+    const preferredLocalSols = rng() < 0.45 ? 2 : 1;
+    for (let tries = 0; tries < 20000; tries++) {
+      const targetLocalSols = tries < 5000 ? preferredLocalSols : null;
+      const activeOuter = pick(rng, VALID_OUTER_SETS);
+      const activeOuterSet = new Set(activeOuter);
+      const activeVars = [0, 1, 2, 3, ...activeOuter];
+      const nVars = activeVars.length;
+
+      const st2 = rng() < 0.5 ? 1 : 0;
+      const sInit = Array.from({ length: 8 }, () => (rng() < 0.5 ? 1 : 0));
+      const oFlip = {};
+      for (const v of activeOuter) {
+        oFlip[v] = rng() < 0.5 ? 1 : 0;
+      }
+
+      // Build the 5 clause literal lists (signs reflect planar wire parities)
+      const c0Lits = [0, 1, 2, 3].map((v) => ({ v, s: sInit[v] }));
+      const c1Lits = [{ v: 0, s: sInit[0] ^ 1 }, { v: 1, s: sInit[1] ^ 1 }];
+      const c2Lits = [{ v: 1, s: sInit[1] ^ 1 }, { v: 2, s: sInit[2] ^ 1 ^ st2 }];
+      const c3Lits = [{ v: 2, s: sInit[2] ^ 1 ^ st2 }, { v: 3, s: sInit[3] ^ 1 }];
+      const c4Lits = [{ v: 3, s: sInit[3] ^ 1 }, { v: 0, s: sInit[0] ^ 1 }];
+
+      if (activeOuterSet.has(4)) {
+        c4Lits.push({ v: 4, s: sInit[4] });
+        c1Lits.push({ v: 4, s: sInit[4] ^ oFlip[4] });
+      }
+      if (activeOuterSet.has(5)) {
+        c1Lits.push({ v: 5, s: sInit[5] });
+        c2Lits.push({ v: 5, s: sInit[5] ^ oFlip[5] });
+      }
+      if (activeOuterSet.has(6)) {
+        c2Lits.push({ v: 6, s: sInit[6] });
+        c3Lits.push({ v: 6, s: sInit[6] ^ oFlip[6] });
+      }
+      if (activeOuterSet.has(7)) {
+        c3Lits.push({ v: 7, s: sInit[7] });
+        c4Lits.push({ v: 7, s: sInit[7] ^ oFlip[7] });
+      }
+
+      const gateLits = [c0Lits, c1Lits, c2Lits, c3Lits, c4Lits];
+      const k4Pool = targetLocalSols === 2 ? [1, 2, 2, 2, 3] : [1, 2, 3];
+      const ks = gateLits.map((lits) =>
+        lits.length === 4 ? pick(rng, k4Pool) : pick(rng, [1, 2])
+      );
+      const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
+
+      // Predict exact wire mine-count weights totW[v] for Stage 2 compilation:
+      // - straight inner stems (x0,x1,x3, and x2 if st2===0): 0
+      // - staircase x2 (st2===1): 3 alternating 'S' blocks -> +1 if sInit[2]===1 else -1
+      // - straight outer wire (oFlip[v]===0): 3 'S' blocks -> +1 if sInit[v]===1 else -1
+      // - staircase outer wire (oFlip[v]===1): 4 alternating 'S' blocks -> 0
+      const wireWeights = [0, 0, 0, 0, 0, 0, 0, 0];
+      if (st2 === 1) wireWeights[2] = sInit[2] === 1 ? 1 : -1;
+      for (const v of activeOuter) {
+        if (oFlip[v] === 0) wireWeights[v] = sInit[v] === 1 ? 1 : -1;
+      }
+
+      // Enumerate all 2^nVars assignments
+      const sols = [];
+      const totalMasks = 1 << nVars;
+      for (let mask = 0; mask < totalMasks; mask++) {
+        let ok = true;
+        for (let ci = 0; ci < 5; ci++) {
+          const { k, lits } = clauses[ci];
+          let sum = 0;
+          for (let j = 0; j < lits.length; j++) {
+            const idx = activeVars.indexOf(lits[j].v);
+            if (((mask >> idx) & 1) === lits[j].s) sum++;
+          }
+          if (sum !== k) { ok = false; break; }
+        }
+        if (ok) {
+          const a = {};
+          for (let i = 0; i < nVars; i++) a[activeVars[i]] = (mask >> i) & 1;
+          sols.push(a);
+          if (sols.length > 2) break;
+        }
+      }
+      if (targetLocalSols !== null) {
+        if (sols.length !== targetLocalSols) continue;
+      } else if (sols.length !== 1 && sols.length !== 2) {
+        continue;
+      }
+
+      // If 2 local SAT solutions, verify global mine count separates them!
+      const solIdx = sols.length === 2 ? (rng() < 0.5 ? 0 : 1) : 0;
+      const chosenSol = sols[solIdx];
+      const weightOf = (a) => {
+        let w = 0;
+        for (const v of activeVars) w += wireWeights[v] * a[v];
+        return w;
+      };
+      if (sols.length === 2 && weightOf(sols[0]) === weightOf(sols[1])) continue;
+      const targetWeight = weightOf(chosenSol);
+
+      // Verify CNF Unit Propagation forces 0 variables (UP = 0)
+      const cnf = [];
+      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
+      const up0 = runUnitProp(cnf, new Map());
+      if (!up0 || up0.size > 0) continue;
+
+      // Verify strict minimality (dropping any single clause yields >= 2 solutions,
+      // even keeping the global mine count constraint when sols.length === 2)
+      const dropCounts = [];
+      let minimal = true;
+      for (let drop = 0; drop < 5; drop++) {
+        let cnt = 0;
+        for (let mask = 0; mask < totalMasks; mask++) {
+          if (sols.length === 2) {
+            let w = 0;
+            for (let i = 0; i < nVars; i++) w += wireWeights[activeVars[i]] * ((mask >> i) & 1);
+            if (w !== targetWeight) continue;
+          }
+          let ok = true;
+          for (let ci = 0; ci < 5; ci++) {
+            if (ci === drop) continue;
+            const { k, lits } = clauses[ci];
+            let sum = 0;
+            for (let j = 0; j < lits.length; j++) {
+              const idx = activeVars.indexOf(lits[j].v);
+              if (((mask >> idx) & 1) === lits[j].s) sum++;
+            }
+            if (sum !== k) { ok = false; break; }
+          }
+          if (ok) cnt++;
+        }
+        if (cnt < 2) { minimal = false; break; }
+        dropCounts.push(cnt);
+      }
+      if (!minimal) continue;
+
+      // Measure 1-variable lookahead + UP forced count for hardness metadata
+      let lookahead1Forced = 0;
+      for (const v of activeVars) {
+        const r0 = runUnitProp(cnf, new Map([[v, 0]]));
+        const r1 = runUnitProp(cnf, new Map([[v, 1]]));
+        if (r0 === null || r1 === null) lookahead1Forced++;
+      }
+
+      return {
+        activeOuter,
+        activeVars,
+        st2,
+        sInit,
+        oFlip,
+        ks,
+        clauses,
+        sols,
+        solIdx,
+        chosenSol,
+        dropCounts,
+        upForced: 0,
+        lookahead1Forced,
+      };
+    }
+    throw new Error("Failed to sample a hard random SAT formula");
+  }
+
+  // =========================================================================
+  // STAGE 2: Planar Single-Click Minesweeper Compiler + Verifier
+  // =========================================================================
+  function blocks1Mod3(L) {
+    const p = (L - 1) / 3;
+    const out = [];
+    for (let i = 1; i < p; i++) {
+      out.push("P".repeat(i) + "S" + "P".repeat(p - i));
+    }
+    return out;
+  }
+
+  function buildBoardFromSAT(sat, rng) {
+    const activeOuterSet = new Set(sat.activeOuter);
+    const { oFlip, st2, sInit } = sat;
+
+    const dyN = 7;
+    const dyS = st2 === 0 ? 7 : 13;
+    const dxW = 7;
+    const dxE = st2 === 0 ? 7 : 10;
+
+    const sidePad = (v) => {
+      if (!activeOuterSet.has(v)) return 4;
+      return oFlip[v] === 1 ? 12 : 8;
+    };
+    const padN = sidePad(4);
+    const padE = sidePad(5);
+    const padS = sidePad(6);
+    const padW = sidePad(7);
+
+    const H = padN + dyN + dyS + 1 + padS;
+    const W = padW + dxW + dxE + 1 + padE;
     const rTop = padN, r0 = padN + dyN, rBot = r0 + dyS;
     const cLeft = padW, c0 = padW + dxW, cRight = c0 + dxE;
 
-    // Cell values: "." | "M" | { v: 0..7, s: 0|1 }
     const g = Array.from({ length: H }, () => Array(W).fill("."));
 
     function put(r, c, val) {
-      if (r < 0 || r >= H || c < 0 || c >= W) {
-        throw new Error(`OOB (${r},${c})`);
-      }
+      if (r < 0 || r >= H || c < 0 || c >= W) throw new Error(`OOB (${r},${c})`);
       const cur = g[r][c];
       if (cur !== ".") {
         const same =
           cur === val ||
-          (typeof cur === "object" &&
-            typeof val === "object" &&
-            cur.v === val.v &&
-            cur.s === val.s);
+          (typeof cur === "object" && typeof val === "object" && cur.v === val.v && cur.s === val.s);
         if (!same) throw new Error(`Collision at (${r},${c})`);
       }
       g[r][c] = val;
@@ -48,11 +311,7 @@
       const pr = -dc, pc = dr;
       let er = r, ec = c, es = s;
       for (let bi = 0; bi < blocks.length; bi++) {
-        if (bi > 0) {
-          r += dr;
-          c += dc;
-          s = 1 - s;
-        }
+        if (bi > 0) { r += dr; c += dc; s = 1 - s; }
         const b = blocks[bi];
         if (b === "P") {
           put(r, c, { v, s });
@@ -76,6 +335,10 @@
       put(tr - outDr, tc - outDc, "M");
     }
 
+    const c0U =
+      st2 === 1
+        ? pick(rng, [[-1, -1], [-1, 1], [1, -1]])
+        : pick(rng, [[-1, -1], [-1, 1], [1, -1], [1, 1]]);
     const gates = [
       [r0, c0, c0U],
       [rTop, cRight, [1, -1]],
@@ -86,76 +349,57 @@
     for (const [gr, gc, [ur, uc]] of gates) {
       for (const dr of [-1, 1]) {
         for (const dc of [-1, 1]) {
-          if (dr !== ur || dc !== uc) {
-            put(gr + dr, gc + dc, "M");
-          }
+          if (dr !== ur || dc !== uc) put(gr + dr, gc + dc, "M");
         }
       }
     }
 
-    function placeInnerSplitterStraight(v, dirIdx, sC0, leftBlocks, rightBlocks) {
-      const dirs = [[-1, 0], [0, 1], [1, 0], [0, -1]];
-      const [dr, dc] = dirs[dirIdx];
+    function placeInnerStraight(v, dirIdx, sC0, leftBlocks, rightBlocks) {
+      const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][dirIdx];
       const ldr = -dc, ldc = dr;
       const rdr = dc, rdc = -dr;
-      const stemDist = [dyN, dxE, dyS, dxW][dirIdx];
-      const ps = (d, p, val) => put(r0 + d * dr + p * rdr, c0 + d * dc + p * rdc, val);
+      const d = [dyN, dxE, dyS, dxW][dirIdx];
+      const ps = (k, p, val) => put(r0 + k * dr + p * rdr, c0 + k * dc + p * rdc, val);
 
-      ps(stemDist, -1, "M");
-      ps(stemDist, 0, "M");
-      ps(stemDist, 1, "M");
-      ps(stemDist + 1, -1, "M");
-      ps(stemDist + 1, 1, "M");
-
-      if (stemDist === 7) {
-        ps(1, 0, { v, s: sC0 });
-        ps(2, 0, { v, s: 1 - sC0 });
-        ps(4, 0, { v, s: sC0 });
-        ps(5, 0, { v, s: 1 - sC0 });
+      ps(d, -1, "M"); ps(d, 0, "M"); ps(d, 1, "M");
+      ps(d + 1, -1, "M"); ps(d + 1, 1, "M");
+      if (d === 7) {
+        ps(1, 0, { v, s: sC0 }); ps(2, 0, { v, s: 1 - sC0 });
+        ps(4, 0, { v, s: sC0 }); ps(5, 0, { v, s: 1 - sC0 });
         ps(6, 0, "M");
-      } else if (stemDist === 10) {
-        ps(1, 0, { v, s: sC0 });
-        ps(2, 0, { v, s: 1 - sC0 });
-        ps(4, 0, { v, s: sC0 });
-        ps(5, 0, { v, s: 1 - sC0 });
-        ps(7, 0, { v, s: sC0 });
-        ps(8, 0, { v, s: 1 - sC0 });
+      } else if (d === 10) {
+        ps(1, 0, { v, s: sC0 }); ps(2, 0, { v, s: 1 - sC0 });
+        ps(4, 0, { v, s: sC0 }); ps(5, 0, { v, s: 1 - sC0 });
+        ps(7, 0, { v, s: sC0 }); ps(8, 0, { v, s: 1 - sC0 });
         ps(9, 0, "M");
-      } else {
-        throw new Error(`Unsupported stemDist ${stemDist}`);
       }
-      const bs = sC0;
-      placeWire(r0 + stemDist * dr + 2 * ldr, c0 + stemDist * dc + 2 * ldc, ldr, ldc, leftBlocks, v, bs);
-      placeWire(r0 + stemDist * dr + 2 * rdr, c0 + stemDist * dc + 2 * rdc, rdr, rdc, rightBlocks, v, bs);
+      placeWire(r0 + d * dr + 2 * ldr, c0 + d * dc + 2 * ldc, ldr, ldc, leftBlocks, v, sC0);
+      placeWire(r0 + d * dr + 2 * rdr, c0 + d * dc + 2 * rdc, rdr, rdc, rightBlocks, v, sC0);
     }
 
-    function placeX2StaircaseSplitter(v, sC0) {
-      let s = sC0;
-      [, , s] = placeWire(r0 + 1, c0, 1, 0, "P", v, s);
-      placeTurn(r0 + 3, c0, 1, 0, 0, 1);
-      [, , s] = placeWire(r0 + 3, c0 + 1, 0, 1, "S", v, 1 - s);
-      placeTurn(r0 + 3, c0 + 2, 0, 1, 1, 0);
-      [, , s] = placeWire(r0 + 4, c0 + 2, 1, 0, "P", v, 1 - s);
-      placeTurn(r0 + 6, c0 + 2, 1, 0, 0, 1);
-      [, , s] = placeWire(r0 + 6, c0 + 3, 0, 1, "S", v, 1 - s);
-      placeTurn(r0 + 6, c0 + 4, 0, 1, 1, 0);
-      [, , s] = placeWire(r0 + 7, c0 + 4, 1, 0, "P", v, 1 - s);
-      placeTurn(r0 + 9, c0 + 4, 1, 0, 0, 1);
-      [, , s] = placeWire(r0 + 9, c0 + 5, 0, 1, "S", v, 1 - s);
-      placeTurn(r0 + 9, c0 + 6, 0, 1, 1, 0);
-      [, , s] = placeWire(r0 + 10, c0 + 6, 1, 0, "P", v, 1 - s);
-
+    if (st2 === 0) {
+      placeInnerStraight(0, 0, sInit[0], "PP", "PP");
+      placeInnerStraight(1, 1, sInit[1], "PP", "PP");
+      placeInnerStraight(2, 2, sInit[2], "PP", "PP");
+      placeInnerStraight(3, 3, sInit[3], "PP", "PP");
+    } else {
+      placeInnerStraight(0, 0, sInit[0], "PP", "PPP");
+      placeInnerStraight(1, 1, sInit[1], "PP", "PPPP");
+      let s = sInit[2];
+      [, , s] = placeWire(r0 + 1, c0, 1, 0, "P", 2, s); placeTurn(r0 + 3, c0, 1, 0, 0, 1);
+      [, , s] = placeWire(r0 + 3, c0 + 1, 0, 1, "S", 2, 1 - s); placeTurn(r0 + 3, c0 + 2, 0, 1, 1, 0);
+      [, , s] = placeWire(r0 + 4, c0 + 2, 1, 0, "P", 2, 1 - s); placeTurn(r0 + 6, c0 + 2, 1, 0, 0, 1);
+      [, , s] = placeWire(r0 + 6, c0 + 3, 0, 1, "S", 2, 1 - s); placeTurn(r0 + 6, c0 + 4, 0, 1, 1, 0);
+      [, , s] = placeWire(r0 + 7, c0 + 4, 1, 0, "P", 2, 1 - s); placeTurn(r0 + 9, c0 + 4, 1, 0, 0, 1);
+      [, , s] = placeWire(r0 + 9, c0 + 5, 0, 1, "S", 2, 1 - s); placeTurn(r0 + 9, c0 + 6, 0, 1, 1, 0);
+      [, , s] = placeWire(r0 + 10, c0 + 6, 1, 0, "P", 2, 1 - s);
       const sr = r0 + 13, sc = c0 + 6;
       put(sr - 1, sc, "M");
-      put(sr, sc - 1, "M");
-      put(sr, sc, "M");
-      put(sr, sc + 1, "M");
-      put(sr + 1, sc - 1, "M");
-      put(sr + 1, sc + 1, "M");
-
-      const bs = 1 - s;
-      placeWire(sr, sc + 2, 0, 1, "P", v, bs);
-      placeWire(sr, sc - 2, 0, -1, "PPPP", v, bs);
+      put(sr, sc - 1, "M"); put(sr, sc, "M"); put(sr, sc + 1, "M");
+      put(sr + 1, sc - 1, "M"); put(sr + 1, sc + 1, "M");
+      placeWire(sr, sc + 2, 0, 1, "P", 2, 1 - s);
+      placeWire(sr, sc - 2, 0, -1, "PPPP", 2, 1 - s);
+      placeInnerStraight(3, 3, sInit[3], "PPPP", "PP");
     }
 
     const outerCfg = [
@@ -165,78 +409,86 @@
       [rBot, cLeft, rTop, cLeft, 0, -1, -1, 0],
     ];
 
-    function placeOuterStraight(v, sideIdx, sStart, midBlocks) {
-      const [r1, c1, r2, c2, odr, odc, adr, adc] = outerCfg[sideIdx];
-      put(r1 + odr, c1 + odc, { v, s: sStart });
-      put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
-      put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
-      const t1r = r1 + 5 * odr, t1c = c1 + 5 * odc;
-      placeTurn(t1r, t1c, odr, odc, adr, adc);
-      const t2r = r2 + 5 * odr, t2c = c2 + 5 * odc;
-      placeTurn(t2r, t2c, adr, adc, -odr, -odc);
-      const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, midBlocks, v, 1 - sStart);
-      if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Outer straight alignment error");
-      const s2 = 1 - sm;
-      put(r2 + 4 * odr, c2 + 4 * odc, { v, s: s2 });
-      put(r2 + 3 * odr, c2 + 3 * odc, { v, s: 1 - s2 });
-      put(r2 + odr, c2 + odc, { v, s: s2 });
-    }
-
-    function placeOuterStaircase(v, sideIdx, sStart, seg3Blocks, reverse) {
+    for (let sideIdx = 0; sideIdx < 4; sideIdx++) {
+      const v = 4 + sideIdx;
       let [r1, c1, r2, c2, odr, odc, adr, adc] = outerCfg[sideIdx];
-      if (reverse) {
-        [r1, c1, r2, c2, adr, adc] = [r2, c2, r1, c1, -adr, -adc];
+      if (!activeOuterSet.has(v)) {
+        // Absent outer wire -> cap both unused gate ports cleanly with 'M'
+        put(r1 + odr, c1 + odc, "M");
+        put(r2 + odr, c2 + odc, "M");
+        continue;
       }
-      put(r1 + odr, c1 + odc, { v, s: sStart });
-      put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
-      put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
-      let curR = r1 + 5 * odr, curC = c1 + 5 * odc, curS = sStart;
-      placeTurn(curR, curC, odr, odc, adr, adc);
-      let er, ec;
-      [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, "P", v, 1 - curS);
-      curR = er + adr; curC = ec + adc;
-      placeTurn(curR, curC, adr, adc, odr, odc);
-      [er, ec, curS] = placeWire(curR + odr, curC + odc, odr, odc, "S", v, 1 - curS);
-      curR = er + odr; curC = ec + odc;
-      placeTurn(curR, curC, odr, odc, adr, adc);
-      [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, "P", v, 1 - curS);
-      curR = er + adr; curC = ec + adc;
-      placeTurn(curR, curC, adr, adc, odr, odc);
-      [er, ec, curS] = placeWire(curR + odr, curC + odc, odr, odc, "S", v, 1 - curS);
-      curR = er + odr; curC = ec + odc;
-      placeTurn(curR, curC, odr, odc, adr, adc);
-      [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, seg3Blocks, v, 1 - curS);
-      const t2r = er + adr, t2c = ec + adc;
-      if (t2r !== r2 + 9 * odr || t2c !== c2 + 9 * odc) throw new Error("Staircase T2 alignment error");
-      placeTurn(t2r, t2c, adr, adc, -odr, -odc);
-      [er, ec] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PPP", v, 1 - curS);
-      if (er - odr !== r2 || ec - odc !== c2) throw new Error("Staircase leg2 alignment error");
-    }
+      const span = Math.abs(r2 - r1) + Math.abs(c2 - c1) - 1;
+      let sStart = sInit[v];
 
-    placeInnerSplitterStraight(0, 0, sInit[0], "PP", "PPP");
-    placeInnerSplitterStraight(1, 1, sInit[1], "PP", "PPPP");
-    placeX2StaircaseSplitter(2, sInit[2]);
-    placeInnerSplitterStraight(3, 3, sInit[3], "PPPP", "PP");
-    placeOuterStraight(4, 0, sInit[4], m4);
-    placeOuterStaircase(5, 1, sInit[5], m5, rev5);
-    placeOuterStraight(6, 2, sInit[6], m6);
-    placeOuterStaircase(7, 3, sInit[7], m7, rev7);
+      if (oFlip[v] === 0) {
+        const mb = pick(rng, blocks1Mod3(span));
+        put(r1 + odr, c1 + odc, { v, s: sStart });
+        put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
+        put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
+        const t1r = r1 + 5 * odr, t1c = c1 + 5 * odc;
+        placeTurn(t1r, t1c, odr, odc, adr, adc);
+        const t2r = r2 + 5 * odr, t2c = c2 + 5 * odc;
+        placeTurn(t2r, t2c, adr, adc, -odr, -odc);
+        const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, 1 - sStart);
+        if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Straight outer alignment error");
+        const s2 = 1 - sm;
+        put(r2 + 4 * odr, c2 + 4 * odc, { v, s: s2 });
+        put(r2 + 3 * odr, c2 + 3 * odc, { v, s: 1 - s2 });
+        put(r2 + odr, c2 + odc, { v, s: s2 });
+      } else {
+        // Keep South staircase starting at C3 when x2 staircase splitter is at c0 + 6
+        const rev = sideIdx === 2 && st2 === 1 ? true : rng() < 0.5;
+        if (rev) {
+          [r1, c1, r2, c2, adr, adc] = [r2, c2, r1, c1, -adr, -adc];
+          sStart = 1 - sStart;
+        }
+        const seg3 = pick(rng, blocks1Mod3(span - 6));
+        put(r1 + odr, c1 + odc, { v, s: sStart });
+        put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
+        put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
+        let curR = r1 + 5 * odr, curC = c1 + 5 * odc, curS = sStart;
+        placeTurn(curR, curC, odr, odc, adr, adc);
+        let er, ec;
+        [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, "P", v, 1 - curS);
+        curR = er + adr; curC = ec + adc; placeTurn(curR, curC, adr, adc, odr, odc);
+        [er, ec, curS] = placeWire(curR + odr, curC + odc, odr, odc, "S", v, 1 - curS);
+        curR = er + odr; curC = ec + odc; placeTurn(curR, curC, odr, odc, adr, adc);
+        [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, "P", v, 1 - curS);
+        curR = er + adr; curC = ec + adc; placeTurn(curR, curC, adr, adc, odr, odc);
+        [er, ec, curS] = placeWire(curR + odr, curC + odc, odr, odc, "S", v, 1 - curS);
+        curR = er + odr; curC = ec + odc; placeTurn(curR, curC, odr, odc, adr, adc);
+        [er, ec, curS] = placeWire(curR + adr, curC + adc, adr, adc, seg3, v, 1 - curS);
+        const t2r = er + adr, t2c = ec + adc;
+        if (t2r !== r2 + 9 * odr || t2c !== c2 + 9 * odc) throw new Error("Staircase T2 alignment error");
+        placeTurn(t2r, t2c, adr, adc, -odr, -odc);
+        [er, ec] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PPP", v, 1 - curS);
+        if (er - odr !== r2 || ec - odc !== c2) throw new Error("Staircase leg2 alignment error");
+      }
+    }
 
     return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]) };
   }
 
-  function applySymmetry(raw, flipH, flipV) {
-    const { H, W, g, gateCoords } = raw;
+  function orientBoard(raw, flipH, flipV) {
+    let { H, W, g, gateCoords } = raw;
+    // Transpose tall boards so every generated board is landscape (rows <= cols)
+    if (H > W) {
+      const ng = Array.from({ length: W }, (_, r) =>
+        Array.from({ length: H }, (_, c) => g[c][r])
+      );
+      gateCoords = gateCoords.map(([gr, gc]) => [gc, gr]);
+      [H, W] = [W, H];
+      g = ng;
+    }
     const mapR = (r) => (flipV ? H - 1 - r : r);
     const mapC = (c) => (flipH ? W - 1 - c : c);
-    const ng = Array.from({ length: H }, () => Array(W).fill("."));
+    const fg = Array.from({ length: H }, () => Array(W).fill("."));
     for (let r = 0; r < H; r++) {
-      for (let c = 0; c < W; c++) {
-        ng[mapR(r)][mapC(c)] = g[r][c];
-      }
+      for (let c = 0; c < W; c++) fg[mapR(r)][mapC(c)] = g[r][c];
     }
-    const nGates = gateCoords.map(([gr, gc]) => [mapR(gr), mapC(gc)]);
-    return { H, W, g: ng, gateCoords: nGates };
+    const fGates = gateCoords.map(([gr, gc]) => [mapR(gr), mapC(gc)]);
+    return { H, W, g: fg, gateCoords: fGates };
   }
 
   function verifySingleClickCascade(H, W, g, numbers, mines, startCell) {
@@ -305,16 +557,12 @@
           for (const id of cov) {
             const nr = Math.floor(id / W), nc = id % W;
             if (g[nr][nc] !== "M") throw new Error(`Flagged non-wall at (${nr},${nc})`);
-            if (!flagged[nr][nc]) {
-              flagged[nr][nc] = true;
-              flaggedCount++;
-            }
+            if (!flagged[nr][nc]) { flagged[nr][nc] = true; flaggedCount++; }
           }
           changed = true;
         } else {
           cov.sort((a, b) => a - b);
-          const key = cov.join(",");
-          consMap.set(key, { cells: cov, rem });
+          consMap.set(cov.join(","), { cells: cov, rem });
         }
       }
       if (changed) continue;
@@ -333,50 +581,35 @@
         }
         const newCons = [];
         for (let i = 0; i < items.length && !changed; i++) {
-          const s1 = items[i].cells;
-          const r1 = items[i].rem;
+          const s1 = items[i].cells, r1 = items[i].rem;
           const cand = new Set();
-          for (const cell of s1) {
-            for (const j of byCell.get(cell)) {
-              if (j !== i) cand.add(j);
-            }
-          }
+          for (const cell of s1) for (const j of byCell.get(cell)) if (j !== i) cand.add(j);
           const set1 = new Set(s1);
           for (const j of cand) {
-            const s2 = items[j].cells;
-            const r2 = items[j].rem;
+            const s2 = items[j].cells, r2 = items[j].rem;
             const set2 = new Set(s2);
-            const only2 = [];
+            const only2 = [], only1 = [];
             for (const x of s2) if (!set1.has(x)) only2.push(x);
-            const only1 = [];
             for (const x of s1) if (!set2.has(x)) only1.push(x);
 
             if (r2 - r1 === only2.length && (only2.length > 0 || only1.length > 0)) {
               for (const id of only2) {
                 const nr = Math.floor(id / W), nc = id % W;
                 if (g[nr][nc] !== "M") throw new Error(`1-2 flagged non-wall (${nr},${nc})`);
-                if (!flagged[nr][nc]) {
-                  flagged[nr][nc] = true;
-                  flaggedCount++;
-                }
+                if (!flagged[nr][nc]) { flagged[nr][nc] = true; flaggedCount++; }
               }
               for (const id of only1) openCell(Math.floor(id / W), id % W);
               changed = true;
               break;
             } else if (only1.length === 0 && only2.length > 0) {
               const key = only2.join(",");
-              if (!consMap.has(key)) {
-                newCons.push([key, { cells: only2, rem: r2 - r1 }]);
-              }
+              if (!consMap.has(key)) newCons.push([key, { cells: only2, rem: r2 - r1 }]);
             }
           }
         }
         if (newCons.length > 0 && !changed) {
           for (const [k, v] of newCons) {
-            if (!consMap.has(k)) {
-              consMap.set(k, v);
-              subChanged = true;
-            }
+            if (!consMap.has(k)) { consMap.set(k, v); subChanged = true; }
           }
         }
       }
@@ -389,10 +622,11 @@
         else if (g[r][c] === "M") expectedM++;
       }
     }
-    if (openedCount !== expectedSafe || flaggedCount !== expectedM) {
-      return { ok: false, firstClickOpened, expectedSafe };
-    }
-    return { ok: true, firstClickOpened, expectedSafe };
+    return {
+      ok: openedCount === expectedSafe && flaggedCount === expectedM,
+      firstClickOpened,
+      expectedSafe,
+    };
   }
 
   function generateEvilPuzzle(inputSeed) {
@@ -402,30 +636,18 @@
         : ((Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0);
     const rng = mulberry32(seed);
 
-    const c0UChoices = [[-1, -1], [-1, 1], [1, -1]];
-    const mHChoices = ["PSPPPP", "PPSPPP", "PPPSPP", "PPPPSP"];
-    const mVChoices = ["PSPPP", "PPSPP", "PPPSP"];
+    for (let attempt = 0; attempt < 25; attempt++) {
+      // Stage 1: Generate a random nontrivial SAT problem
+      const sat = generateRandomSAT(rng);
 
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const opts = {
-        c0U: pick(rng, c0UChoices),
-        m4: pick(rng, mHChoices),
-        m5: pick(rng, mVChoices),
-        m6: pick(rng, mHChoices),
-        m7: pick(rng, mVChoices),
-        rev5: rng() < 0.5,
-        rev7: rng() < 0.5,
-        sInit: Array.from({ length: 8 }, () => (rng() < 0.5 ? 1 : 0)),
-      };
+      // Stage 2: Compile the SAT problem into a landscape single-click Minesweeper board
       const flipH = rng() < 0.5;
       const flipV = rng() < 0.5;
-      const solIdx = rng() < 0.5 ? 0 : 1;
-
-      const sym = applySymmetry(buildRawBoard(opts), flipH, flipV);
-      const { H, W, g, gateCoords } = sym;
+      const board = orientBoard(buildBoardFromSAT(sat, rng), flipH, flipV);
+      const { H, W, g, gateCoords } = board;
       const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
 
-      // 1. Symbolic zero-leakage check on all non-gate '.' cells
+      // Verify zero symbolic leakage on all non-gate '.' cells
       let leaked = false;
       for (let r = 0; r < H && !leaked; r++) {
         for (let c = 0; c < W && !leaked; c++) {
@@ -447,10 +669,7 @@
       }
       if (leaked) continue;
 
-      // 2. Extract SAT clauses & global mine count equation
-      const clauses = gateCoords.map(([gr, gc]) =>
-        [[-1, 0], [0, 1], [1, 0], [0, -1]].map(([dr, dc]) => g[gr + dr][gc + dc])
-      );
+      // Compute exact global mine count equation from compiled board
       let totConst = 0;
       const totCoeffs = [0, 0, 0, 0, 0, 0, 0, 0];
       for (let r = 0; r < H; r++) {
@@ -464,63 +683,18 @@
         }
       }
 
-      const localSols = [];
-      for (let mask = 0; mask < 256; mask++) {
-        let ok = true;
-        for (let ci = 0; ci < 5; ci++) {
-          let sum = 0;
-          const lits = clauses[ci];
-          for (let k = 0; k < 4; k++) {
-            const bit = (mask >> lits[k].v) & 1;
-            if (bit === lits[k].s) sum++;
-          }
-          if (sum !== 2) { ok = false; break; }
-        }
-        if (ok) {
-          const a = Array.from({ length: 8 }, (_, i) => (mask >> i) & 1);
-          localSols.push(a);
-        }
-      }
-      if (localSols.length !== 2) continue;
-
-      const mineCounts = localSols.map((a) => {
+      const mineCounts = sat.sols.map((a) => {
         let m = totConst;
-        for (let i = 0; i < 8; i++) m += totCoeffs[i] * a[i];
+        for (const v of sat.activeVars) m += totCoeffs[v] * a[v];
         return m;
       });
-      if (mineCounts[0] === mineCounts[1]) continue;
+      if (sat.sols.length === 2 && mineCounts[0] === mineCounts[1]) continue;
 
-      const sol = localSols[solIdx];
-      const targetMines = mineCounts[solIdx];
-      const altLocalMines = mineCounts[1 - solIdx];
+      const sol = sat.chosenSol;
+      const targetMines = mineCounts[sat.solIdx];
+      const altLocalMines = sat.sols.length === 2 ? mineCounts[1 - sat.solIdx] : null;
 
-      // 3. Strict minimality check
-      const dropCounts = [];
-      let strictlyMinimal = true;
-      for (let drop = 0; drop < 5; drop++) {
-        let cnt = 0;
-        for (let mask = 0; mask < 256; mask++) {
-          let m = totConst;
-          for (let i = 0; i < 8; i++) m += totCoeffs[i] * ((mask >> i) & 1);
-          if (m !== targetMines) continue;
-          let ok = true;
-          for (let ci = 0; ci < 5; ci++) {
-            if (ci === drop) continue;
-            let sum = 0;
-            const lits = clauses[ci];
-            for (let k = 0; k < 4; k++) {
-              if (((mask >> lits[k].v) & 1) === lits[k].s) sum++;
-            }
-            if (sum !== 2) { ok = false; break; }
-          }
-          if (ok) cnt++;
-        }
-        if (cnt < 2) { strictlyMinimal = false; break; }
-        dropCounts.push(cnt);
-      }
-      if (!strictlyMinimal) continue;
-
-      // 4. Build concrete mines, numbers, metadata
+      // Build concrete mine grid, numbers, and metadata
       const mines = Array.from({ length: H }, () => Array(W).fill(0));
       const insulationMines = [];
       const wireMeta = {};
@@ -556,46 +730,83 @@
         })
       );
 
-      // 5. Verify 100% single-click local cascade from (0, 0)
+      // Verify compiled gate clues match the generated SAT clauses exactly
+      let gateOk = true;
+      const gatesOut = [];
+      for (let i = 0; i < 5; i++) {
+        const [gr, gc] = gateCoords[i];
+        let mNbs = 0;
+        const compiledLits = [];
+        for (const [dr, dc] of [[-1, 0], [0, 1], [1, 0], [0, -1]]) {
+          const nb = g[gr + dr][gc + dc];
+          if (nb === "M") mNbs++;
+          else if (typeof nb === "object") compiledLits.push(nb);
+        }
+        // Also count the 3 diagonal M's
+        for (const dr of [-1, 1]) {
+          for (const dc of [-1, 1]) {
+            if (g[gr + dr][gc + dc] === "M") mNbs++;
+          }
+        }
+        const k = sat.ks[i];
+        if (numbers[gr][gc] !== mNbs + k || compiledLits.length !== sat.clauses[i].lits.length) {
+          gateOk = false;
+          break;
+        }
+        const expr =
+          compiledLits.map((lit) => (lit.s ? `x${lit.v}` : `¬x${lit.v}`)).join(" + ") + ` = ${k}`;
+        gatesOut.push({
+          name: `C${i}`,
+          r: gr,
+          c: gc,
+          k,
+          deg: compiledLits.length,
+          clue: numbers[gr][gc],
+          expr,
+        });
+      }
+      if (!gateOk) continue;
+
+      // Verify 100% single-click local cascade from (0, 0)
       const startCell = [0, 0];
       const cascade = verifySingleClickCascade(H, W, g, numbers, mines, startCell);
       if (!cascade.ok) continue;
 
-      const gatesOut = gateCoords.map(([gr, gc], i) => {
-        const expr =
-          clauses[i].map((lit) => (lit.s ? `x${lit.v}` : `¬x${lit.v}`)).join(" + ") + " = 2";
-        return { name: `C${i}`, r: gr, c: gc, expr };
-      });
-
       return {
-        id: `open-cube-37x42-${seed}`,
+        id: `sat-minesweeper-${seed}`,
         seed,
-        title: `Open Cube 2-in-4 SAT — Single-Click #${seed}`,
+        title: `Random SAT Minesweeper #${seed}`,
         rows: H,
         cols: W,
         startCell,
         totalMines: targetMines,
         altLocalMines,
+        localSolutionsCount: sat.sols.length,
+        activeVars: sat.activeVars,
+        clauseTypes: gatesOut.map((gt) => `${gt.k}-in-${gt.deg}`),
+        upForced: sat.upForced,
+        lookahead1Forced: sat.lookahead1Forced,
         insulationCount: insulationMines.length,
         wireCount,
         wireMines,
         wireSafe: wireCount - wireMines,
         nonWireSafeCount: cascade.expectedSafe,
         firstClickOpened: cascade.firstClickOpened,
-        dropCounts,
+        dropCounts: sat.dropCounts,
         mines,
         numbers,
         initialRevealed: Array.from({ length: H }, () => Array(W).fill(false)),
         insulationMines,
         gates: gatesOut,
         wireMeta,
-        satSolution: sol,
+        satSolution: sat.activeVars.map((v) => sol[v]),
         globalConstraint: { const: totConst, coeffs: totCoeffs, target: targetMines },
       };
     }
 
-    throw new Error("Failed to generate a verified single-click puzzle");
+    throw new Error("Failed to compile a verified random SAT Minesweeper puzzle");
   }
 
   window.generateEvilPuzzle = generateEvilPuzzle;
+  window.generateRandomSAT = (seed) => generateRandomSAT(mulberry32((seed || Date.now()) >>> 0));
 })();

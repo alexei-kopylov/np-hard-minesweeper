@@ -57,7 +57,7 @@
         <button id="btn-reset" class="btn btn-danger">
           Reset
         </button>
-        <button id="btn-new-puzzle" class="btn btn-new" title="Generate a brand-new verified single-click Open Cube SAT puzzle">
+        <button id="btn-new-puzzle" class="btn btn-new" title="Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board">
           New Puzzle
         </button>
       </div>
@@ -97,7 +97,7 @@
             <li><strong>Left-click</strong> a covered cell to reveal it (if marked with <code>?</code> or a letter, removes the mark without revealing); <strong>Right-click</strong> (or <strong>Shift+Click</strong>) to flag a mine.</li>
             <li><strong>Double-click a clue</strong>: if its number equals its covered neighbors, flags all of them (both modes); if dimmed, uncovers all unflagged neighbors (Play Mode only).</li>
             <li><strong>Click and hold any clue</strong> to temporarily display <code>clue − adjacent flags</code> on all clues (flagged cells dim).</li>
-            <li><strong>Global mine count matters:</strong> without it, the circuit has two complementary valid mine layouts (<code id="how-global-counts">180 vs 181</code> mines).</li>
+            <li><strong>Global mine count:</strong> <span id="how-global-counts">without it, this circuit has two complementary valid mine layouts (<code>180 vs 181</code> mines)</span>.</li>
             <li>Use <strong>Resolve Trivial</strong> to jump straight past the opening Minesweeper cascade to the SAT circuit. Press any letter (<code>A–Z</code>) or <code>?</code> to switch into <strong>Safe Mode</strong> with that brush, and press <code>Space</code> to return to <strong>Play Mode</strong>.</li>
             <li><strong>Alt/Option + Click</strong> (left or right) on a letter-marked cell applies that click's action to <em>all</em> cells with the same letter (asks to confirm before revealing).</li>
           </ul>
@@ -107,19 +107,20 @@
           <h2>Puzzle Properties</h2>
           <dl class="facts">
             <div><dt>Puzzle</dt><dd id="facts-seed">#1 (default)</dd></div>
+            <div><dt>SAT Problem</dt><dd id="facts-sat">8 vars · 5 clauses</dd></div>
             <div><dt>Grid</dt><dd id="facts-grid">37 × 42 (1,554 cells)</dd></div>
             <div><dt>Start Cell</dt><dd id="facts-start">(0, 0) → 614 cells</dd></div>
             <div><dt>Total Mines</dt><dd id="facts-mines">180 (105 walls + 75 wire)</dd></div>
             <div><dt>Wire Cells</dt><dd id="facts-wires">151 (75 mines, 76 safe)</dd></div>
             <div><dt>Local Cascade</dt><dd id="facts-cascade">100% walls/gates, 0% wires</dd></div>
-            <div><dt>Unit Prop / 1-Lookahead</dt><dd>0 / 8 variables forced</dd></div>
+            <div><dt>Unit Propagation</dt><dd id="facts-up">0 / 8 variables forced</dd></div>
             <div><dt>Unique Solution</dt><dd>Verified (exact solver)</dd></div>
           </dl>
         </div>
 
         <div id="circuit-card" class="card hidden">
           <h2>Encoded SAT Circuit</h2>
-          <p class="muted">Five openable <code>2-in-4</code> gates (the five <code>5</code>s) over 8 variables:</p>
+          <p id="circuit-desc" class="muted">Five openable exact-cardinality SAT gates:</p>
           <ul id="gate-list" class="gate-list"></ul>
           <p class="muted small" id="global-eq"></p>
           <div id="var-legend" class="var-legend"></div>

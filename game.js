@@ -237,6 +237,8 @@
 
   function buildBoardDOM() {
     boardEl.innerHTML = "";
+    const tilePx = COLS <= 35 ? "22px" : "20px";
+    boardEl.style.setProperty("--cell-size", tilePx);
     boardEl.style.gridTemplateColumns = `repeat(${COLS}, var(--cell-size))`;
     boardEl.style.gridTemplateRows = `repeat(${ROWS}, var(--cell-size))`;
     boardEl.setAttribute("aria-label", `${ROWS} by ${COLS} Minesweeper board`);
@@ -283,10 +285,17 @@
     }
 
     // Populate circuit inspector metadata
+    const activeVars = Array.isArray(P.activeVars) ? P.activeVars : [0, 1, 2, 3, 4, 5, 6, 7];
+    const localSols = P.localSolutionsCount != null ? P.localSolutionsCount : 2;
+    const circuitDescEl = document.getElementById("circuit-desc");
+    if (circuitDescEl) {
+      circuitDescEl.textContent = `${P.gates.length} openable exact-cardinality SAT gates over ${activeVars.length} variables (UP = 0):`;
+    }
     gateListEl.innerHTML = "";
     for (const g of P.gates) {
       const li = document.createElement("li");
-      li.textContent = `${g.name} (${g.r},${g.c}): ${g.expr}`;
+      const clueTag = g.clue != null ? ` [clue ${g.clue}]` : "";
+      li.textContent = `${g.name} (${g.r},${g.c})${clueTag}: ${g.expr}`;
       gateListEl.appendChild(li);
     }
     const terms = [];
@@ -296,10 +305,14 @@
       else if (coef > 1) terms.push(`+${coef}x${i}`);
       else if (coef < -1) terms.push(`${coef}x${i}`);
     });
-    globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")} = ${P.globalConstraint.target} (complement = ${P.altLocalMines})`;
+    if (localSols === 1) {
+      globalEqEl.textContent = `Pure SAT: unique local solution (global mine count = ${P.globalConstraint.target}, not even required!).`;
+    } else {
+      globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")} = ${P.globalConstraint.target} (other local solution = ${P.altLocalMines})`;
+    }
 
     varLegendEl.innerHTML = "";
-    for (let v = 0; v < 8; v++) {
+    for (const v of activeVars) {
       const chip = document.createElement("span");
       chip.className = "var-chip";
       chip.style.setProperty("--chip-color", WIRE_COLORS[v]);
@@ -310,17 +323,24 @@
     // Populate dynamic puzzle metadata in header & sidebar
     const subtitleEl = document.getElementById("subtitle");
     const factsSeedEl = document.getElementById("facts-seed");
+    const factsSatEl = document.getElementById("facts-sat");
     const factsGridEl = document.getElementById("facts-grid");
     const factsStartEl = document.getElementById("facts-start");
     const factsMinesEl = document.getElementById("facts-mines");
     const factsWiresEl = document.getElementById("facts-wires");
+    const factsUpEl = document.getElementById("facts-up");
     const howGlobalEl = document.getElementById("how-global-counts");
+    const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${seedTag}${ROWS}×${COLS} Single-Click No-Guess Puzzle · Click the highlighted (${START_CELL[0]}, ${START_CELL[1]}) cell to start · Encodes an 8-variable 2-in-4 SAT circuit + global mine count`;
+      subtitleEl.textContent = `${seedTag}${ROWS}×${COLS} Single-Click No-Guess Puzzle · ${activeVars.length}-var ${satModeLabel} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
+    }
+    if (factsSatEl) {
+      const tag = localSols === 1 ? "Pure SAT (1 local sol)" : "Global count needed (2 local)";
+      factsSatEl.textContent = `${activeVars.length} vars · ${P.gates.length} gates · ${tag}`;
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
@@ -337,8 +357,16 @@
       const wireSafe = P.wireSafe != null ? P.wireSafe : P.wireCount - wireMines;
       factsWiresEl.textContent = `${P.wireCount} (${wireMines} mines, ${wireSafe} safe)`;
     }
+    if (factsUpEl) {
+      const upVal = P.upForced != null ? P.upForced : 0;
+      factsUpEl.textContent = `${upVal} / ${activeVars.length} vars forced`;
+    }
     if (howGlobalEl) {
-      howGlobalEl.textContent = `${TOTAL_MINES} vs ${P.altLocalMines}`;
+      if (localSols === 1) {
+        howGlobalEl.textContent = `this random SAT problem is uniquely solvable from its local gate clauses alone (total = ${TOTAL_MINES} mines)`;
+      } else {
+        howGlobalEl.innerHTML = `without it, this circuit has two valid mine layouts (<code>${TOTAL_MINES} vs ${P.altLocalMines}</code> mines)`;
+      }
     }
   }
 
@@ -834,8 +862,9 @@
 
     // Win / loss banner
     if (status === "won") {
+      const nVars = Array.isArray(P.activeVars) ? P.activeVars.length : 8;
       bannerEl.className = "banner win";
-      statusTextEl.textContent = `Solved! You cracked the 8-variable Open Cube SAT Minesweeper in ${timerEl.textContent}!`;
+      statusTextEl.textContent = `Solved! You cracked this ${nVars}-variable SAT Minesweeper in ${timerEl.textContent}!`;
       btnBannerUndo.classList.add("hidden");
     } else if (status === "lost") {
       bannerEl.className = "banner loss";
@@ -957,8 +986,8 @@
     btnNewPuzzle.addEventListener("click", () => {
       if (history.length > 0 && status === "playing") {
         openConfirmModal(
-          "Generate a new puzzle?",
-          "Your current progress will be replaced by a brand-new verified 37×42 single-click SAT puzzle.",
+          "Generate a new SAT puzzle?",
+          "Your current progress will be replaced by a newly generated random SAT problem compiled into a verified single-click Minesweeper board.",
           "New Puzzle",
           startNewPuzzle
         );
