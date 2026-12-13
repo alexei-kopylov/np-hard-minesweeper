@@ -62,13 +62,18 @@
           <option value="hard" selected>Hard</option>
           <option value="evil">Evil</option>
         </select>
+        <select id="gate-mode-select" class="select-ctrl" aria-label="Max gate size" title="Gate circuit topology: 4-var Gates (6–8 vars), 5-var Gates (8–9 vars with two 5-variable single-cell gates via diagonal wire x8), or Mixed">
+          <option value="4">4-var Gates</option>
+          <option value="5" selected>5-var Gates</option>
+          <option value="mixed">Mixed (4–5)</option>
+        </select>
         <button id="btn-new-puzzle" class="btn btn-new" title="Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board">
           New Puzzle
         </button>
       </div>
 
       <div class="tool-group">
-        <label class="toggle-check" title="Highlights the 5 SAT gates (C0–C4) and color-codes the 8 variable wires (x0–x7)">
+        <label class="toggle-check" title="Highlights the 5 SAT gates (C0–C4) and color-codes all variable wires (x0–x8)">
           <input type="checkbox" id="chk-xray" />
           <span>Circuit X-Ray</span>
         </label>

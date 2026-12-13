@@ -17,6 +17,7 @@
     "#0f766e", // x5 teal
     "#c2410c", // x6 orange
     "#a21caf", // x7 magenta
+    "#b45309", // x8 amber-gold (diagonal 5-var gate wire)
   ];
 
   let gateMap = new Map();
@@ -96,6 +97,7 @@
   const btnRedo = document.getElementById("btn-redo");
   const btnReset = document.getElementById("btn-reset");
   const difficultySelect = document.getElementById("difficulty-select");
+  const gateModeSelect = document.getElementById("gate-mode-select");
   const btnNewPuzzle = document.getElementById("btn-new-puzzle");
   const chkXray = document.getElementById("chk-xray");
   const circuitCardEl = document.getElementById("circuit-card");
@@ -238,7 +240,7 @@
 
   function buildBoardDOM() {
     boardEl.innerHTML = "";
-    const tilePx = COLS <= 35 ? "22px" : "20px";
+    const tilePx = COLS <= 35 ? "22px" : COLS <= 42 ? "20px" : "18px";
     boardEl.style.setProperty("--cell-size", tilePx);
     boardEl.style.gridTemplateColumns = `repeat(${COLS}, var(--cell-size))`;
     boardEl.style.gridTemplateRows = `repeat(${ROWS}, var(--cell-size))`;
@@ -333,17 +335,22 @@
     const factsWiresEl = document.getElementById("facts-wires");
     const factsDiffEl = document.getElementById("facts-diff");
     const howGlobalEl = document.getElementById("how-global-counts");
+    const maxGateDeg =
+      P.maxGateDeg != null
+        ? P.maxGateDeg
+        : Math.max(...P.gates.map((g) => (g.deg != null ? g.deg : 4)));
+    const gateTag = maxGateDeg >= 5 ? " · 5-var gates" : "";
     const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} Single-Click Puzzle · ${activeVars.length}-var ${satModeLabel} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
+      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} Single-Click Puzzle · ${activeVars.length}-var ${satModeLabel}${gateTag} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
     }
     if (factsSatEl) {
       const tag = localSols === 1 ? "Pure SAT (1 local sol)" : "Global count needed (2 local)";
-      factsSatEl.textContent = `${activeVars.length} vars · ${P.gates.length} gates · ${tag}`;
+      factsSatEl.textContent = `${activeVars.length} vars · max ${maxGateDeg}-var gates · ${tag}`;
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
@@ -970,10 +977,11 @@
   function startNewPuzzle() {
     if (typeof window.generateEvilPuzzle !== "function") return;
     const diff = difficultySelect ? difficultySelect.value : "hard";
+    const gateMode = gateModeSelect ? gateModeSelect.value : "4";
     const prevSeed = P.seed;
-    let next = window.generateEvilPuzzle(undefined, diff);
+    let next = window.generateEvilPuzzle({ difficulty: diff, gateMode });
     if (next.seed === prevSeed) {
-      next = window.generateEvilPuzzle((prevSeed + 1) >>> 0, diff);
+      next = window.generateEvilPuzzle({ seed: (prevSeed + 1) >>> 0, difficulty: diff, gateMode });
     }
     loadPuzzle(next);
   }
@@ -981,6 +989,11 @@
   if (difficultySelect) {
     difficultySelect.addEventListener("change", () => {
       difficultySelect.blur();
+    });
+  }
+  if (gateModeSelect) {
+    gateModeSelect.addEventListener("change", () => {
+      gateModeSelect.blur();
     });
   }
 
