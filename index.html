@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evil Minesweeper — Single-Click Open Cube SAT (37×42)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="title-block">
+        <h1>Evil Minesweeper</h1>
+        <p id="subtitle" class="subtitle">
+          37×42 Single-Click No-Guess Puzzle · Click the highlighted (0, 0) cell to start · Encodes an 8-variable 2-in-4 SAT circuit + global mine count
+        </p>
+      </div>
+      <div class="hud">
+        <div class="stat-pill" title="Remaining unflagged mines (global mine count is required to solve!)">
+          <span class="stat-label">Mines Left</span>
+          <span id="mines-left" class="stat-value">180</span>
+        </div>
+        <div class="stat-pill" title="Covered safe cells left to reveal">
+          <span class="stat-label">Safe Left</span>
+          <span id="safe-left" class="stat-value">1374</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">Time</span>
+          <span id="timer" class="stat-value">00:00</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="toolbar">
+      <div class="tool-group">
+        <button id="mode-play" class="btn btn-toggle active" title="Left-click: Reveal · Right-click or Shift+Click: Flag · Double-click clue: Auto-flag or Uncover">
+          Play Mode
+        </button>
+        <button id="mode-safe" class="btn btn-toggle" title="No-death marking mode: ?/Flag or any letter A–Z (Left = lowercase, Right = UPPERCASE)">
+          Safe Mode
+        </button>
+      </div>
+
+      <div class="tool-group">
+        <button id="btn-resolve-trivial" class="btn" title="Auto-play the deterministic local Minesweeper cascade from (0, 0) to reveal all non-wire safe cells & gates and flag all wall mines (touches 0 wire cells)">
+          Resolve Trivial
+        </button>
+        <button id="btn-clear-hyp" class="btn" title="Clear all ? and letter marks">
+          Clear Marks
+        </button>
+        <button id="btn-undo" class="btn" disabled title="Undo last move (including accidental mine clicks)">
+          Undo
+        </button>
+        <button id="btn-reset" class="btn btn-danger">
+          Reset
+        </button>
+      </div>
+
+      <div class="tool-group">
+        <label class="toggle-check" title="Highlights the 5 SAT gates (C0–C4) and color-codes the 8 variable wires (x0–x7)">
+          <input type="checkbox" id="chk-xray" />
+          <span>Circuit X-Ray</span>
+        </label>
+      </div>
+    </section>
+
+    <div id="status-banner" class="banner hidden" role="status">
+      <span id="status-text"></span>
+      <button id="btn-banner-undo" class="btn btn-small hidden">Undo Fatal Click</button>
+    </div>
+
+    <div id="hyp-bar" class="hyp-bar">
+      <div class="hyp-top-row">
+        <div class="hyp-top-left">
+          <span id="hyp-label" class="hyp-label"><strong>Play Mode:</strong></span>
+          <div id="hyp-brushes" class="hyp-brushes"></div>
+        </div>
+        <span id="hyp-summary" class="hyp-summary hidden"></span>
+      </div>
+      <div id="hyp-hint" class="hyp-hint"></div>
+    </div>
+
+    <main class="workspace">
+      <div class="board-frame">
+        <div id="board" class="board" aria-label="37 by 42 Minesweeper board"></div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="card">
+          <h2>How to Play</h2>
+          <ul>
+            <li><strong>Start at the highlighted <code>(0, 0)</code> cell</strong> (top-left green <code>★</code>): clicking it opens the outer moat, and standard Minesweeper logic opens all walls, interior pockets, and all 5 SAT gates with zero guessing.</li>
+            <li><strong>Left-click</strong> a covered cell to reveal it; <strong>Right-click</strong> (or <strong>Shift+Click</strong>) to flag a mine.</li>
+            <li><strong>Double-click a clue</strong>: if its number equals its covered neighbors, flags all of them (both modes); if dimmed, uncovers all unflagged neighbors (Play Mode only).</li>
+            <li><strong>Click and hold any clue</strong> to temporarily display <code>clue − adjacent flags</code> on all clues.</li>
+            <li><strong>Global mine count matters:</strong> without it, the circuit has two complementary valid mine layouts (<code id="how-global-counts">180 vs 181</code> mines).</li>
+            <li>Use <strong>Resolve Trivial</strong> to jump straight past the opening Minesweeper cascade to the SAT circuit, and <strong>Safe Mode</strong> (<code>2</code>) to mark cells safely (<code>Space</code>/<code>0</code> = <code>?/Flag</code>, <code>A–Z</code> = letters).</li>
+            <li><strong>Alt/Option + Click</strong> (left or right) on a letter-marked cell applies that click's action to <em>all</em> cells with the same letter (asks to confirm before revealing).</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h2>Puzzle Properties</h2>
+          <dl class="facts">
+            <div><dt>Grid</dt><dd id="facts-grid">37 × 42 (1,554 cells)</dd></div>
+            <div><dt>Start Cell</dt><dd id="facts-start">(0, 0) → 614 cells</dd></div>
+            <div><dt>Total Mines</dt><dd id="facts-mines">180 (105 walls + 75 wire)</dd></div>
+            <div><dt>Wire Cells</dt><dd id="facts-wires">151 (75 mines, 76 safe)</dd></div>
+            <div><dt>Local Cascade</dt><dd id="facts-cascade">100% walls/gates, 0% wires</dd></div>
+            <div><dt>Unit Prop / 1-Lookahead</dt><dd>0 / 8 variables forced</dd></div>
+            <div><dt>Unique Solution</dt><dd>Verified (exact solver)</dd></div>
+          </dl>
+        </div>
+
+        <div id="circuit-card" class="card hidden">
+          <h2>Encoded SAT Circuit</h2>
+          <p class="muted">Five openable <code>2-in-4</code> gates (the five <code>5</code>s) over 8 variables:</p>
+          <ul id="gate-list" class="gate-list"></ul>
+          <p class="muted small" id="global-eq"></p>
+          <div id="var-legend" class="var-legend"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card">
+      <h3 id="confirm-title">Confirm Opening Multiple Cells</h3>
+      <p id="confirm-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn">Cancel</button>
+        <button id="confirm-ok" class="btn btn-open">Open Cells</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="puzzle.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
