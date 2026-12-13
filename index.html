@@ -57,6 +57,9 @@
         <button id="btn-reset" class="btn btn-danger">
           Reset
         </button>
+        <button id="btn-new-puzzle" class="btn btn-new" title="Generate a brand-new verified single-click Open Cube SAT puzzle">
+          New Puzzle
+        </button>
       </div>
 
       <div class="tool-group">
@@ -103,6 +106,7 @@
         <div class="card">
           <h2>Puzzle Properties</h2>
           <dl class="facts">
+            <div><dt>Puzzle</dt><dd id="facts-seed">#1 (default)</dd></div>
             <div><dt>Grid</dt><dd id="facts-grid">37 × 42 (1,554 cells)</dd></div>
             <div><dt>Start Cell</dt><dd id="facts-start">(0, 0) → 614 cells</dd></div>
             <div><dt>Total Mines</dt><dd id="facts-mines">180 (105 walls + 75 wire)</dd></div>
@@ -136,6 +140,7 @@
   </div>
 
   <script src="puzzle.js"></script>
+  <script src="generator.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

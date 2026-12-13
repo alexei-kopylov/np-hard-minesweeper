@@ -1,13 +1,13 @@
 (() => {
-  const P = window.EVIL_PUZZLE;
+  let P = window.EVIL_PUZZLE || (window.generateEvilPuzzle ? window.generateEvilPuzzle() : null);
   if (!P) {
-    throw new Error("EVIL_PUZZLE data not loaded from puzzle.js");
+    throw new Error("EVIL_PUZZLE data not loaded from puzzle.js or generator.js");
   }
 
-  const ROWS = P.rows;
-  const COLS = P.cols;
-  const TOTAL_MINES = P.totalMines;
-  const START_CELL = Array.isArray(P.startCell) ? P.startCell : null;
+  let ROWS = P.rows;
+  let COLS = P.cols;
+  let TOTAL_MINES = P.totalMines;
+  let START_CELL = Array.isArray(P.startCell) ? P.startCell : null;
   const WIRE_COLORS = [
     "#0033cc", // x0 blue
     "#007a2f", // x1 green
@@ -19,11 +19,21 @@
     "#a21caf", // x7 magenta
   ];
 
-  const gateMap = new Map();
-  for (const g of P.gates) {
-    gateMap.set(`${g.r},${g.c}`, g);
+  let gateMap = new Map();
+  let insulationSet = new Set();
+
+  function syncPuzzleDerived() {
+    ROWS = P.rows;
+    COLS = P.cols;
+    TOTAL_MINES = P.totalMines;
+    START_CELL = Array.isArray(P.startCell) ? P.startCell : null;
+    gateMap = new Map();
+    for (const g of P.gates) {
+      gateMap.set(`${g.r},${g.c}`, g);
+    }
+    insulationSet = new Set(P.insulationMines.map(([r, c]) => `${r},${c}`));
   }
-  const insulationSet = new Set(P.insulationMines.map(([r, c]) => `${r},${c}`));
+  syncPuzzleDerived();
 
   // Game state
   let revealed = [];
@@ -85,6 +95,7 @@
   const btnUndo = document.getElementById("btn-undo");
   const btnRedo = document.getElementById("btn-redo");
   const btnReset = document.getElementById("btn-reset");
+  const btnNewPuzzle = document.getElementById("btn-new-puzzle");
   const chkXray = document.getElementById("chk-xray");
   const circuitCardEl = document.getElementById("circuit-card");
   const gateListEl = document.getElementById("gate-list");
@@ -270,10 +281,6 @@
       }
       cellEls.push(rowEls);
     }
-    boardEl.addEventListener("mouseleave", () => {
-      hoveredCell = null;
-      renderModeBar();
-    });
 
     // Populate circuit inspector metadata
     gateListEl.innerHTML = "";
@@ -302,13 +309,18 @@
 
     // Populate dynamic puzzle metadata in header & sidebar
     const subtitleEl = document.getElementById("subtitle");
+    const factsSeedEl = document.getElementById("facts-seed");
     const factsGridEl = document.getElementById("facts-grid");
     const factsStartEl = document.getElementById("facts-start");
     const factsMinesEl = document.getElementById("facts-mines");
     const factsWiresEl = document.getElementById("facts-wires");
     const howGlobalEl = document.getElementById("how-global-counts");
     if (subtitleEl && START_CELL) {
-      subtitleEl.textContent = `${ROWS}×${COLS} Single-Click No-Guess Puzzle · Click the highlighted (${START_CELL[0]}, ${START_CELL[1]}) cell to start · Encodes an 8-variable 2-in-4 SAT circuit + global mine count`;
+      const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
+      subtitleEl.textContent = `${seedTag}${ROWS}×${COLS} Single-Click No-Guess Puzzle · Click the highlighted (${START_CELL[0]}, ${START_CELL[1]}) cell to start · Encodes an 8-variable 2-in-4 SAT circuit + global mine count`;
+    }
+    if (factsSeedEl) {
+      factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
@@ -913,10 +925,48 @@
     renderAll();
   });
 
+  function loadPuzzle(nextPuzzle) {
+    P = nextPuzzle;
+    window.EVIL_PUZZLE = nextPuzzle;
+    hoveredCell = null;
+    syncPuzzleDerived();
+    buildBoardDOM();
+    initState();
+  }
+
+  function startNewPuzzle() {
+    if (typeof window.generateEvilPuzzle !== "function") return;
+    const prevSeed = P.seed;
+    let next = window.generateEvilPuzzle();
+    if (next.seed === prevSeed) {
+      next = window.generateEvilPuzzle((prevSeed + 1) >>> 0);
+    }
+    loadPuzzle(next);
+  }
+
+  boardEl.addEventListener("mouseleave", () => {
+    hoveredCell = null;
+    renderModeBar();
+  });
+
   btnUndo.addEventListener("click", undo);
   btnRedo.addEventListener("click", redo);
   btnBannerUndo.addEventListener("click", undo);
   btnReset.addEventListener("click", initState);
+  if (btnNewPuzzle) {
+    btnNewPuzzle.addEventListener("click", () => {
+      if (history.length > 0 && status === "playing") {
+        openConfirmModal(
+          "Generate a new puzzle?",
+          "Your current progress will be replaced by a brand-new verified 37×42 single-click SAT puzzle.",
+          "New Puzzle",
+          startNewPuzzle
+        );
+      } else {
+        startNewPuzzle();
+      }
+    });
+  }
 
   chkXray.addEventListener("change", () => {
     xray = chkXray.checked;
