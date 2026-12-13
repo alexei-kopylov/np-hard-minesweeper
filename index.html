@@ -57,6 +57,11 @@
         <button id="btn-reset" class="btn btn-danger">
           Reset
         </button>
+        <select id="difficulty-select" class="select-ctrl" aria-label="Puzzle difficulty" title="Difficulty for New Puzzle: Normal (no extra filters), Hard (0 pairwise 2-gate shortcuts), Evil (depth-2: 0 pairwise &amp; 0 single-var lookahead)">
+          <option value="normal">Normal</option>
+          <option value="hard" selected>Hard</option>
+          <option value="evil">Evil</option>
+        </select>
         <button id="btn-new-puzzle" class="btn btn-new" title="Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board">
           New Puzzle
         </button>
@@ -113,7 +118,7 @@
             <div><dt>Total Mines</dt><dd id="facts-mines">180 (105 walls + 75 wire)</dd></div>
             <div><dt>Wire Cells</dt><dd id="facts-wires">151 (75 mines, 76 safe)</dd></div>
             <div><dt>Local Cascade</dt><dd id="facts-cascade">100% walls/gates, 0% wires</dd></div>
-            <div><dt>Unit Propagation</dt><dd id="facts-up">0 / 8 variables forced</dd></div>
+            <div><dt>Difficulty</dt><dd id="facts-diff">Evil (0 pairwise, 0 lookahead)</dd></div>
             <div><dt>Unique Solution</dt><dd>Verified (exact solver)</dd></div>
           </dl>
         </div>

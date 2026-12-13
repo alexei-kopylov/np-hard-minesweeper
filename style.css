@@ -185,6 +185,21 @@ body {
   color: #006400;
 }
 
+.select-ctrl {
+  background: #ffffff;
+  color: #000000;
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  border-radius: 0;
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .btn-open {
   color: #000080;
 }

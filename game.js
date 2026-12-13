@@ -95,6 +95,7 @@
   const btnUndo = document.getElementById("btn-undo");
   const btnRedo = document.getElementById("btn-redo");
   const btnReset = document.getElementById("btn-reset");
+  const difficultySelect = document.getElementById("difficulty-select");
   const btnNewPuzzle = document.getElementById("btn-new-puzzle");
   const chkXray = document.getElementById("chk-xray");
   const circuitCardEl = document.getElementById("circuit-card");
@@ -287,9 +288,11 @@
     // Populate circuit inspector metadata
     const activeVars = Array.isArray(P.activeVars) ? P.activeVars : [0, 1, 2, 3, 4, 5, 6, 7];
     const localSols = P.localSolutionsCount != null ? P.localSolutionsCount : 2;
+    const diffRaw = P.difficulty || "evil";
+    const diffLabel = diffRaw.charAt(0).toUpperCase() + diffRaw.slice(1);
     const circuitDescEl = document.getElementById("circuit-desc");
     if (circuitDescEl) {
-      circuitDescEl.textContent = `${P.gates.length} openable exact-cardinality SAT gates over ${activeVars.length} variables (UP = 0):`;
+      circuitDescEl.textContent = `${P.gates.length} openable exact-cardinality SAT gates over ${activeVars.length} variables (${diffLabel}):`;
     }
     gateListEl.innerHTML = "";
     for (const g of P.gates) {
@@ -328,12 +331,12 @@
     const factsStartEl = document.getElementById("facts-start");
     const factsMinesEl = document.getElementById("facts-mines");
     const factsWiresEl = document.getElementById("facts-wires");
-    const factsUpEl = document.getElementById("facts-up");
+    const factsDiffEl = document.getElementById("facts-diff");
     const howGlobalEl = document.getElementById("how-global-counts");
     const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${seedTag}${ROWS}×${COLS} Single-Click No-Guess Puzzle · ${activeVars.length}-var ${satModeLabel} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
+      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} Single-Click Puzzle · ${activeVars.length}-var ${satModeLabel} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
@@ -357,9 +360,10 @@
       const wireSafe = P.wireSafe != null ? P.wireSafe : P.wireCount - wireMines;
       factsWiresEl.textContent = `${P.wireCount} (${wireMines} mines, ${wireSafe} safe)`;
     }
-    if (factsUpEl) {
-      const upVal = P.upForced != null ? P.upForced : 0;
-      factsUpEl.textContent = `${upVal} / ${activeVars.length} vars forced`;
+    if (factsDiffEl) {
+      const pw = P.pairwiseForced != null ? P.pairwiseForced : 0;
+      const la1 = P.lookahead1Forced != null ? P.lookahead1Forced : 0;
+      factsDiffEl.textContent = `${diffLabel} (${pw} pairwise, ${la1} lookahead)`;
     }
     if (howGlobalEl) {
       if (localSols === 1) {
@@ -965,12 +969,19 @@
 
   function startNewPuzzle() {
     if (typeof window.generateEvilPuzzle !== "function") return;
+    const diff = difficultySelect ? difficultySelect.value : "hard";
     const prevSeed = P.seed;
-    let next = window.generateEvilPuzzle();
+    let next = window.generateEvilPuzzle(undefined, diff);
     if (next.seed === prevSeed) {
-      next = window.generateEvilPuzzle((prevSeed + 1) >>> 0);
+      next = window.generateEvilPuzzle((prevSeed + 1) >>> 0, diff);
     }
     loadPuzzle(next);
+  }
+
+  if (difficultySelect) {
+    difficultySelect.addEventListener("change", () => {
+      difficultySelect.blur();
+    });
   }
 
   boardEl.addEventListener("mouseleave", () => {
@@ -1011,7 +1022,14 @@
         renderModeBar();
       }
     }
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+    if (
+      e.target &&
+      (e.target.tagName === "INPUT" ||
+        e.target.tagName === "TEXTAREA" ||
+        e.target.tagName === "SELECT")
+    ) {
+      return;
+    }
 
     if (pendingConfirmAction) {
       if (e.key === "Escape") {

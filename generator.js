@@ -2,17 +2,18 @@
 //
 // Stage 1 (generateRandomSAT):
 //   Samples a random planar exact-cardinality SAT formula over 6..8 variables
-//   and 5 clauses (mixing 1-in-3, 2-in-3, 1-in-4, 2-in-4, 3-in-4) with random
-//   literal signs. Filters for genuinely hard, non-redundant formulas:
-//     - CNF Unit Propagation forces 0 variables (UP = 0)
-//     - Strictly minimal (dropping any clause yields >= 2 solutions)
-//     - Either 1 unique local SAT solution (Pure SAT) or 2 local solutions
-//       uniquely separated by the global mine count.
+//   and 5 clauses (mixing 1-in-3, 2-in-3, 1-in-4, 2-in-4, 3-in-4, all with
+//   1 <= k <= d-1 so trivial 0-in-n / n-in-n gates never occur) with random
+//   literal signs and strict minimality.
+//   Difficulty filters:
+//     - "normal": no pairwise/lookahead filter (fast, varied warmup puzzles)
+//     - "hard":   0 variables forced by pairwise 2-clause deduction
+//     - "evil":   0 pairwise-forced AND 0 forced by 1-variable lookahead (depth-2)
 //
-// Stage 2 (compileSATToBoard):
+// Stage 2 (buildBoardFromSAT + verifySingleClickCascade):
 //   Compiles the generated SAT formula directly into a 100%-covered, landscape,
-//   single-click-solvable Minesweeper board (29x34 to 38x42) with (0, 0)
-//   highlighted, then verifies 0 leaks and 100% single-click cascade opening.
+//   single-click-solvable Minesweeper board with (0, 0) highlighted, then
+//   verifies 0 leaks and 100% single-click cascade opening.
 (() => {
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -88,6 +89,46 @@
     return a;
   }
 
+  function countPairwiseForced(clauses) {
+    const forced = new Set();
+    for (let a = 0; a < clauses.length; a++) {
+      for (let b = a + 1; b < clauses.length; b++) {
+        const pairVars = Array.from(
+          new Set([...clauses[a].lits, ...clauses[b].lits].map((l) => l.v))
+        );
+        const N = pairVars.length;
+        const varIdx = new Map(pairVars.map((v, idx) => [v, idx]));
+        const seenMask = new Uint8Array(N); // bit 0: saw 0, bit 1: saw 1
+        const litsA = clauses[a].lits;
+        const litsB = clauses[b].lits;
+        const kA = clauses[a].k;
+        const kB = clauses[b].k;
+        const total = 1 << N;
+        for (let mask = 0; mask < total; mask++) {
+          let sA = 0;
+          for (let i = 0; i < litsA.length; i++) {
+            if (((mask >> varIdx.get(litsA[i].v)) & 1) === litsA[i].s) sA++;
+          }
+          if (sA !== kA) continue;
+          let sB = 0;
+          for (let i = 0; i < litsB.length; i++) {
+            if (((mask >> varIdx.get(litsB[i].v)) & 1) === litsB[i].s) sB++;
+          }
+          if (sB !== kB) continue;
+          for (let i = 0; i < N; i++) {
+            seenMask[i] |= 1 << ((mask >> i) & 1);
+          }
+        }
+        for (let i = 0; i < N; i++) {
+          if (seenMask[i] === 1 || seenMask[i] === 2) {
+            forced.add(pairVars[i]);
+          }
+        }
+      }
+    }
+    return forced.size;
+  }
+
   // Subsets of outer edges {4,5,6,7} keeping every outer gate degree >= 3
   const VALID_OUTER_SETS = [
     [4, 5, 6, 7],
@@ -98,12 +139,15 @@
   // =========================================================================
   // STAGE 1: Random Nontrivial SAT Problem Generator
   // =========================================================================
-  function generateRandomSAT(rng) {
-    // Balance ~55% Pure SAT (1 unique local solution) and ~45% Global-Count SAT (2 local solutions)
-    const preferredLocalSols = rng() < 0.45 ? 2 : 1;
-    for (let tries = 0; tries < 20000; tries++) {
-      const targetLocalSols = tries < 5000 ? preferredLocalSols : null;
-      const activeOuter = pick(rng, VALID_OUTER_SETS);
+  function generateRandomSAT(rng, difficulty = "hard") {
+    const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
+    const preferredLocalSols =
+      diff === "evil" ? 2 : diff === "hard" ? (rng() < 0.45 ? 2 : 1) : (rng() < 0.35 ? 2 : 1);
+
+    for (let tries = 0; tries < 25000; tries++) {
+      const targetLocalSols = diff === "evil" ? 2 : tries < 5000 ? preferredLocalSols : null;
+      const activeOuter =
+        diff === "evil" && tries < 6000 ? [4, 5, 6, 7] : pick(rng, VALID_OUTER_SETS);
       const activeOuterSet = new Set(activeOuter);
       const activeVars = [0, 1, 2, 3, ...activeOuter];
       const nVars = activeVars.length;
@@ -140,17 +184,18 @@
       }
 
       const gateLits = [c0Lits, c1Lits, c2Lits, c3Lits, c4Lits];
-      const k4Pool = targetLocalSols === 2 ? [1, 2, 2, 2, 3] : [1, 2, 3];
+      const k4Pool =
+        diff === "evil"
+          ? [2]
+          : targetLocalSols === 2
+          ? [1, 2, 2, 2, 3]
+          : [1, 2, 3];
       const ks = gateLits.map((lits) =>
         lits.length === 4 ? pick(rng, k4Pool) : pick(rng, [1, 2])
       );
       const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
 
-      // Predict exact wire mine-count weights totW[v] for Stage 2 compilation:
-      // - straight inner stems (x0,x1,x3, and x2 if st2===0): 0
-      // - staircase x2 (st2===1): 3 alternating 'S' blocks -> +1 if sInit[2]===1 else -1
-      // - straight outer wire (oFlip[v]===0): 3 'S' blocks -> +1 if sInit[v]===1 else -1
-      // - staircase outer wire (oFlip[v]===1): 4 alternating 'S' blocks -> 0
+      // Predict exact wire mine-count weights totW[v] for Stage 2 compilation
       const wireWeights = [0, 0, 0, 0, 0, 0, 0, 0];
       if (st2 === 1) wireWeights[2] = sInit[2] === 1 ? 1 : -1;
       for (const v of activeOuter) {
@@ -195,14 +240,7 @@
       if (sols.length === 2 && weightOf(sols[0]) === weightOf(sols[1])) continue;
       const targetWeight = weightOf(chosenSol);
 
-      // Verify CNF Unit Propagation forces 0 variables (UP = 0)
-      const cnf = [];
-      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
-      const up0 = runUnitProp(cnf, new Map());
-      if (!up0 || up0.size > 0) continue;
-
-      // Verify strict minimality (dropping any single clause yields >= 2 solutions,
-      // even keeping the global mine count constraint when sols.length === 2)
+      // Verify strict minimality (dropping any single clause yields >= 2 solutions)
       const dropCounts = [];
       let minimal = true;
       for (let drop = 0; drop < 5; drop++) {
@@ -231,15 +269,23 @@
       }
       if (!minimal) continue;
 
-      // Measure 1-variable lookahead + UP forced count for hardness metadata
+      // Apply hardness filters ONLY for Hard and Evil difficulties!
+      // (Note: 1 <= k <= d-1 already guarantees 0 CNF unit-propagation clauses.)
+      const pairwiseForced = countPairwiseForced(clauses);
+      if ((diff === "hard" || diff === "evil") && pairwiseForced > 0) continue;
+
+      const cnf = [];
+      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
       let lookahead1Forced = 0;
       for (const v of activeVars) {
         const r0 = runUnitProp(cnf, new Map([[v, 0]]));
         const r1 = runUnitProp(cnf, new Map([[v, 1]]));
         if (r0 === null || r1 === null) lookahead1Forced++;
       }
+      if (diff === "evil" && lookahead1Forced > 0) continue;
 
       return {
+        difficulty: diff,
         activeOuter,
         activeVars,
         st2,
@@ -251,11 +297,11 @@
         solIdx,
         chosenSol,
         dropCounts,
-        upForced: 0,
+        pairwiseForced,
         lookahead1Forced,
       };
     }
-    throw new Error("Failed to sample a hard random SAT formula");
+    throw new Error(`Failed to sample a ${diff} random SAT formula`);
   }
 
   // =========================================================================
@@ -629,16 +675,27 @@
     };
   }
 
-  function generateEvilPuzzle(inputSeed) {
+  function generateEvilPuzzle(inputSeed, difficulty = "hard") {
+    let seedArg = inputSeed;
+    let diff = difficulty;
+    if (typeof inputSeed === "object" && inputSeed !== null) {
+      seedArg = inputSeed.seed;
+      diff = inputSeed.difficulty || "hard";
+    } else if (typeof inputSeed === "string") {
+      diff = inputSeed;
+      seedArg = undefined;
+    }
+    diff = diff === "normal" || diff === "evil" ? diff : "hard";
+
     const seed =
-      typeof inputSeed === "number" && Number.isFinite(inputSeed)
-        ? (inputSeed >>> 0)
+      typeof seedArg === "number" && Number.isFinite(seedArg)
+        ? (seedArg >>> 0)
         : ((Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0);
     const rng = mulberry32(seed);
 
     for (let attempt = 0; attempt < 25; attempt++) {
-      // Stage 1: Generate a random nontrivial SAT problem
-      const sat = generateRandomSAT(rng);
+      // Stage 1: Generate a random SAT problem at the requested difficulty
+      const sat = generateRandomSAT(rng, diff);
 
       // Stage 2: Compile the SAT problem into a landscape single-click Minesweeper board
       const flipH = rng() < 0.5;
@@ -773,9 +830,10 @@
       if (!cascade.ok) continue;
 
       return {
-        id: `sat-minesweeper-${seed}`,
+        id: `sat-${diff}-${seed}`,
         seed,
-        title: `Random SAT Minesweeper #${seed}`,
+        difficulty: diff,
+        title: `Random SAT Minesweeper (${diff}) #${seed}`,
         rows: H,
         cols: W,
         startCell,
@@ -784,7 +842,7 @@
         localSolutionsCount: sat.sols.length,
         activeVars: sat.activeVars,
         clauseTypes: gatesOut.map((gt) => `${gt.k}-in-${gt.deg}`),
-        upForced: sat.upForced,
+        pairwiseForced: sat.pairwiseForced,
         lookahead1Forced: sat.lookahead1Forced,
         insulationCount: insulationMines.length,
         wireCount,
@@ -808,5 +866,6 @@
   }
 
   window.generateEvilPuzzle = generateEvilPuzzle;
-  window.generateRandomSAT = (seed) => generateRandomSAT(mulberry32((seed || Date.now()) >>> 0));
+  window.generateRandomSAT = (seed, difficulty = "hard") =>
+    generateRandomSAT(mulberry32((seed || Date.now()) >>> 0), difficulty);
 })();
