@@ -238,47 +238,39 @@ body {
 
 .hyp-bar {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
   background: #d4d0c8;
   border-top: 2px solid var(--win-shadow);
   border-left: 2px solid var(--win-shadow);
   border-right: 2px solid var(--win-light);
   border-bottom: 2px solid var(--win-light);
-  padding: 6px 10px;
+  padding: 4px 10px;
   margin-bottom: 10px;
-  font-size: 0.82rem;
-}
-
-.hyp-top-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-}
-
-.hyp-top-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.hyp-hint {
-  color: #222222;
   font-size: 0.8rem;
-  min-height: 18px;
-  line-height: 1.35;
+}
+
+.hyp-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.hyp-label {
+  white-space: nowrap;
 }
 
 .hyp-brushes {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-shrink: 0;
 }
 
 .brush-btn {
@@ -288,11 +280,12 @@ body {
   border-left: 2px solid var(--win-light);
   border-right: 2px solid var(--win-shadow);
   border-bottom: 2px solid var(--win-shadow);
-  padding: 2px 7px;
+  padding: 1px 6px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .brush-btn:hover {
@@ -310,7 +303,14 @@ body {
 
 .hyp-hint {
   color: #222222;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.hyp-notice {
+  color: #b00000;
+  font-weight: 700;
 }
 
 .badge-safe {
@@ -567,6 +567,10 @@ body {
 
 .board.remaining-mode .cell.open {
   background: #d2cebe;
+}
+
+.board.remaining-mode .cell.flagged {
+  opacity: 0.45;
 }
 
 /* Optional Circuit X-Ray overlay */

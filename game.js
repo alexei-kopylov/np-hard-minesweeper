@@ -41,7 +41,10 @@
   let remainingCluesTimer = null;
   let hoveredCell = null; // [r, c] | null
   let altDown = false;
+  let safeModeNotice = null;
+  let safeModeNoticeTimer = null;
   let history = [];
+  let redoStack = [];
   let startTime = null;
   let elapsedSec = 0;
   let timerId = null;
@@ -80,6 +83,7 @@
   const btnResolveTrivial = document.getElementById("btn-resolve-trivial");
   const btnClearHyp = document.getElementById("btn-clear-hyp");
   const btnUndo = document.getElementById("btn-undo");
+  const btnRedo = document.getElementById("btn-redo");
   const btnReset = document.getElementById("btn-reset");
   const chkXray = document.getElementById("chk-xray");
   const circuitCardEl = document.getElementById("circuit-card");
@@ -108,17 +112,62 @@
     return grid.map((row) => row.slice());
   }
 
-  function pushHistory() {
-    history.push({
+  function snapshotState() {
+    return {
       revealed: cloneGrid(revealed),
       flagged: cloneGrid(flagged),
       hyp: cloneGrid(hyp),
       status,
       exploded: exploded ? exploded.slice() : null,
-    });
+    };
+  }
+
+  function restoreSnapshot(snap) {
+    revealed = snap.revealed;
+    flagged = snap.flagged;
+    hyp = snap.hyp;
+    status = snap.status;
+    exploded = snap.exploded;
+    if (status === "playing") {
+      if (startTime !== null && timerId === null) {
+        startTime = Date.now() - elapsedSec * 1000;
+        timerId = setInterval(() => {
+          if (status !== "playing") return;
+          elapsedSec = Math.floor((Date.now() - startTime) / 1000);
+          renderTimer();
+        }, 500);
+      }
+    } else {
+      stopTimer();
+    }
+  }
+
+  function pushHistory() {
+    clearSafeModeNotice();
+    history.push(snapshotState());
     if (history.length > 200) {
       history.shift();
     }
+    redoStack = [];
+  }
+
+  function clearSafeModeNotice() {
+    if (safeModeNoticeTimer !== null) {
+      clearTimeout(safeModeNoticeTimer);
+      safeModeNoticeTimer = null;
+    }
+    safeModeNotice = null;
+  }
+
+  function showSafeModeNotice(msg) {
+    clearSafeModeNotice();
+    safeModeNotice = msg;
+    renderModeBar();
+    safeModeNoticeTimer = setTimeout(() => {
+      safeModeNoticeTimer = null;
+      safeModeNotice = null;
+      renderModeBar();
+    }, 2500);
   }
 
   function startTimerIfNeeded() {
@@ -147,12 +196,14 @@
   function initState() {
     stopTimer();
     closeConfirmModal();
+    clearSafeModeNotice();
     revealed = P.initialRevealed.map((row) => row.slice());
     flagged = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
     hyp = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
     status = "playing";
     exploded = null;
     history = [];
+    redoStack = [];
     startTime = null;
     elapsedSec = 0;
     renderTimer();
@@ -392,7 +443,11 @@
     }
 
     // 2. If clue is dimmed (flagCount === clue), uncover all unflagged neighbors (Play Mode only)
-    if (mode === "play" && flagCount === clue) {
+    if (flagCount === clue) {
+      if (mode !== "play") {
+        showSafeModeNotice("Can't autoreveal in Safe Mode");
+        return;
+      }
       startTimerIfNeeded();
       pushHistory();
       for (const [nr, nc] of unflaggedCovered) {
@@ -478,14 +533,24 @@
       return;
     }
 
+    // In Play Mode, clicking a cell with a mark (?, letter) removes the mark without revealing
+    if (hyp[r][c] !== null) {
+      startTimerIfNeeded();
+      pushHistory();
+      hyp[r][c] = null;
+      renderAll();
+      return;
+    }
+
     performRevealCells([[r, c]]);
   }
 
   function handleCellRightClick(r, c, e) {
     if (status !== "playing" || pendingConfirmAction || revealed[r][c]) return;
 
-    const isBatch = e && e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c]);
-    const targets = isBatch ? getCellsWithLetter(hyp[r][c]) : [[r, c]];
+    const letter = e && e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c]) ? hyp[r][c] : null;
+    const batchTargets = letter ? getCellsWithLetter(letter) : [];
+    const targets = batchTargets.length > 1 ? batchTargets : [[r, c]];
 
     startTimerIfNeeded();
     pushHistory();
@@ -500,6 +565,7 @@
   }
 
   function setMode(newMode) {
+    clearSafeModeNotice();
     mode = newMode;
     btnModePlay.classList.toggle("active", mode === "play");
     btnModeSafe.classList.toggle("active", mode === "safe");
@@ -507,6 +573,7 @@
   }
 
   function setHypBrush(brush) {
+    clearSafeModeNotice();
     hypBrush = brush;
     renderAll();
   }
@@ -544,12 +611,12 @@
           `Left = <span class="badge-safe">Open all ${hoveredCount} ${tag} cells</span> · Right = <span class="badge-mine">Flag all ${hoveredCount} ${tag} cells</span>`;
       } else {
         hypHintEl.innerHTML =
-          `Left = <span class="badge-safe">Open</span> · Right = <span class="badge-mine">Flag</span> · Double-click clue = <strong>Auto-flag / Auto-uncover</strong> · Hold = <strong>Show remaining</strong>`;
+          `Left = <span class="badge-safe">Open</span> · Right = <span class="badge-mine">Flag</span> · Double-click clue = <strong>Auto-flag / Auto-uncover</strong> · Hold = <strong>Show remaining</strong> · A-Z/? = <strong>Safe Mode</strong>`;
       }
       return;
     }
 
-    hypLabelEl.innerHTML = "<strong>Safe Mode Brush:</strong>";
+    hypLabelEl.innerHTML = "<strong>Safe Mode:</strong>";
     hypBrushesEl.classList.remove("hidden");
     const quick = ["flag", "a", "b", "c", "d", "e", "f", "g", "h"];
     if (!quick.includes(hypBrush)) {
@@ -574,7 +641,9 @@
       hypBrushesEl.appendChild(btn);
     }
 
-    if (hoveredLetter) {
+    if (safeModeNotice) {
+      hypHintEl.innerHTML = `<span class="hyp-notice">${safeModeNotice}</span>`;
+    } else if (hoveredLetter) {
       const hCol = letterColor(hoveredLetter);
       const hTag = `<strong style="color:${hCol}">'${hoveredLetter}'</strong>`;
       if (hypBrush === "flag") {
@@ -594,13 +663,13 @@
       }
     } else if (hypBrush === "flag") {
       hypHintEl.innerHTML =
-        `Left = <strong>?</strong> · Right = <span class="badge-mine">Flag</span> · A-Z/Space = choose brush · Alt+Click = Apply to all cells with the same mark`;
+        `Left = <strong>?</strong> · Right = <span class="badge-mine">Flag</span> · A-Z/? = brush · Space = Play · Alt+Click = all same`;
     } else {
       const lo = hypBrush.toLowerCase();
       const hi = hypBrush.toUpperCase();
       const col = letterColor(lo);
       hypHintEl.innerHTML =
-        `Left = <strong style="color:${col}">${lo}</strong> · Right = <strong style="color:${col}">${hi}</strong> · A-Z/Space = choose brush · Alt+Click = Apply to all cells with the same mark`;
+        `Left = <strong style="color:${col}">${lo}</strong> · Right = <strong style="color:${col}">${hi}</strong> · A-Z/? = brush · Space = Play · Alt+Click = all same`;
     }
   }
 
@@ -623,6 +692,7 @@
     minesLeftEl.textContent = String(TOTAL_MINES - flagCount);
     safeLeftEl.textContent = String(safeLeft);
     btnUndo.disabled = history.length === 0;
+    btnRedo.disabled = redoStack.length === 0;
     boardEl.classList.toggle("remaining-mode", showRemainingClues);
 
     let conflicts = 0;
@@ -770,20 +840,18 @@
   function undo() {
     if (history.length === 0) return;
     closeConfirmModal();
-    const prev = history.pop();
-    revealed = prev.revealed;
-    flagged = prev.flagged;
-    hyp = prev.hyp;
-    status = prev.status;
-    exploded = prev.exploded;
-    if (status === "playing" && startTime !== null && timerId === null) {
-      startTime = Date.now() - elapsedSec * 1000;
-      timerId = setInterval(() => {
-        if (status !== "playing") return;
-        elapsedSec = Math.floor((Date.now() - startTime) / 1000);
-        renderTimer();
-      }, 500);
-    }
+    clearSafeModeNotice();
+    redoStack.push(snapshotState());
+    restoreSnapshot(history.pop());
+    renderAll();
+  }
+
+  function redo() {
+    if (redoStack.length === 0) return;
+    closeConfirmModal();
+    clearSafeModeNotice();
+    history.push(snapshotState());
+    restoreSnapshot(redoStack.pop());
     renderAll();
   }
 
@@ -846,6 +914,7 @@
   });
 
   btnUndo.addEventListener("click", undo);
+  btnRedo.addEventListener("click", redo);
   btnBannerUndo.addEventListener("click", undo);
   btnReset.addEventListener("click", initState);
 
@@ -880,18 +949,36 @@
 
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
-      undo();
+      if (e.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      redo();
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-    if (e.key === "1") setMode("play");
-    else if (e.key === "2") setMode("safe");
-    else if (mode === "safe" && (e.key === " " || e.key === "0")) {
+    if (e.key === " ") {
       e.preventDefault();
+      if (document.activeElement && document.activeElement.tagName === "BUTTON") {
+        document.activeElement.blur();
+      }
+      setMode("play");
+    } else if (e.key === "1") {
+      setMode("play");
+    } else if (e.key === "2") {
+      setMode("safe");
+    } else if (e.key === "?") {
+      e.preventDefault();
+      hypBrush = "flag";
+      setMode("safe");
+    } else if (mode === "safe" && e.key === "0") {
       setHypBrush("flag");
-    } else if (mode === "safe" && /^[a-zA-Z]$/.test(e.key)) {
-      setHypBrush(e.key.toLowerCase());
+    } else if (/^[a-zA-Z]$/.test(e.key)) {
+      hypBrush = e.key.toLowerCase();
+      setMode("safe");
     }
   });
 

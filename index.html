@@ -48,8 +48,11 @@
         <button id="btn-clear-hyp" class="btn" title="Clear all ? and letter marks">
           Clear Marks
         </button>
-        <button id="btn-undo" class="btn" disabled title="Undo last move (including accidental mine clicks)">
+        <button id="btn-undo" class="btn" disabled title="Undo last move (Cmd/Ctrl+Z)">
           Undo
+        </button>
+        <button id="btn-redo" class="btn" disabled title="Redo last undone move (Cmd/Ctrl+Shift+Z or Cmd/Ctrl+Y)">
+          Redo
         </button>
         <button id="btn-reset" class="btn btn-danger">
           Reset
@@ -70,14 +73,12 @@
     </div>
 
     <div id="hyp-bar" class="hyp-bar">
-      <div class="hyp-top-row">
-        <div class="hyp-top-left">
-          <span id="hyp-label" class="hyp-label"><strong>Play Mode:</strong></span>
-          <div id="hyp-brushes" class="hyp-brushes"></div>
-        </div>
-        <span id="hyp-summary" class="hyp-summary hidden"></span>
+      <div class="hyp-left">
+        <span id="hyp-label" class="hyp-label"><strong>Play Mode:</strong></span>
+        <div id="hyp-brushes" class="hyp-brushes"></div>
+        <span id="hyp-hint" class="hyp-hint"></span>
       </div>
-      <div id="hyp-hint" class="hyp-hint"></div>
+      <span id="hyp-summary" class="hyp-summary hidden"></span>
     </div>
 
     <main class="workspace">
@@ -90,11 +91,11 @@
           <h2>How to Play</h2>
           <ul>
             <li><strong>Start at the highlighted <code>(0, 0)</code> cell</strong> (top-left green <code>★</code>): clicking it opens the outer moat, and standard Minesweeper logic opens all walls, interior pockets, and all 5 SAT gates with zero guessing.</li>
-            <li><strong>Left-click</strong> a covered cell to reveal it; <strong>Right-click</strong> (or <strong>Shift+Click</strong>) to flag a mine.</li>
+            <li><strong>Left-click</strong> a covered cell to reveal it (if marked with <code>?</code> or a letter, removes the mark without revealing); <strong>Right-click</strong> (or <strong>Shift+Click</strong>) to flag a mine.</li>
             <li><strong>Double-click a clue</strong>: if its number equals its covered neighbors, flags all of them (both modes); if dimmed, uncovers all unflagged neighbors (Play Mode only).</li>
-            <li><strong>Click and hold any clue</strong> to temporarily display <code>clue − adjacent flags</code> on all clues.</li>
+            <li><strong>Click and hold any clue</strong> to temporarily display <code>clue − adjacent flags</code> on all clues (flagged cells dim).</li>
             <li><strong>Global mine count matters:</strong> without it, the circuit has two complementary valid mine layouts (<code id="how-global-counts">180 vs 181</code> mines).</li>
-            <li>Use <strong>Resolve Trivial</strong> to jump straight past the opening Minesweeper cascade to the SAT circuit, and <strong>Safe Mode</strong> (<code>2</code>) to mark cells safely (<code>Space</code>/<code>0</code> = <code>?/Flag</code>, <code>A–Z</code> = letters).</li>
+            <li>Use <strong>Resolve Trivial</strong> to jump straight past the opening Minesweeper cascade to the SAT circuit. Press any letter (<code>A–Z</code>) or <code>?</code> to switch into <strong>Safe Mode</strong> with that brush, and press <code>Space</code> to return to <strong>Play Mode</strong>.</li>
             <li><strong>Alt/Option + Click</strong> (left or right) on a letter-marked cell applies that click's action to <em>all</em> cells with the same letter (asks to confirm before revealing).</li>
           </ul>
         </div>
