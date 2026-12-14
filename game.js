@@ -245,7 +245,7 @@
 
   function buildBoardDOM() {
     boardEl.innerHTML = "";
-    const tilePx = COLS <= 35 ? "22px" : COLS <= 42 ? "20px" : "18px";
+    const tilePx = COLS <= 32 ? "24px" : COLS <= 38 ? "22px" : COLS <= 44 ? "20px" : "18px";
     boardEl.style.setProperty("--cell-size", tilePx);
     boardEl.style.gridTemplateColumns = `repeat(${COLS}, var(--cell-size))`;
     boardEl.style.gridTemplateRows = `repeat(${ROWS}, var(--cell-size))`;
