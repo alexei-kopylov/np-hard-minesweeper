@@ -16,9 +16,25 @@
     "#6b21a8", // x4 purple
     "#0f766e", // x5 teal
     "#c2410c", // x6 orange
-    "#a21caf", // x7 magenta
-    "#b45309", // x8 amber-gold (diagonal 5-var gate wire)
+    "#a21caf", // x7 magenta (or crossover a = x4^x5)
+    "#b45309", // x8 amber-gold (SE diagonal or carry c1)
+    "#0369a1", // x9 deep sky (NW 6-var diagonal or carry c2)
+    "#4338ca", // x10 indigo (carry c3)
   ];
+
+  function wireColor(v) {
+    return WIRE_COLORS[v % WIRE_COLORS.length] || "#334155";
+  }
+
+  function wireLabel(v, circuitKind) {
+    if (circuitKind === "crossover-k5") {
+      if (v === 7) return "a";
+      if (v === 8) return "c1";
+      if (v === 9) return "c2";
+      if (v === 10) return "c3";
+    }
+    return `x${v}`;
+  }
 
   let gateMap = new Map();
   let insulationSet = new Set();
@@ -34,6 +50,9 @@
     gateMap = new Map();
     for (const g of P.gates || []) {
       gateMap.set(`${g.r},${g.c}`, g);
+    }
+    for (const xg of P.xorGates || []) {
+      gateMap.set(`${xg.r},${xg.c}`, xg);
     }
     insulationSet = new Set((P.insulationMines || []).map(([r, c]) => `${r},${c}`));
     clutterSet = new Set((P.clutterMines || []).map(([r, c]) => `${r},${c}`));
@@ -245,7 +264,18 @@
 
   function buildBoardDOM() {
     boardEl.innerHTML = "";
-    const tilePx = COLS <= 32 ? "24px" : COLS <= 38 ? "22px" : COLS <= 44 ? "20px" : "18px";
+    const tilePx =
+      COLS <= 32
+        ? "24px"
+        : COLS <= 38
+        ? "22px"
+        : COLS <= 44
+        ? "20px"
+        : COLS <= 50
+        ? "18px"
+        : COLS <= 56
+        ? "17px"
+        : "16px";
     boardEl.style.setProperty("--cell-size", tilePx);
     boardEl.style.gridTemplateColumns = `repeat(${COLS}, var(--cell-size))`;
     boardEl.style.gridTemplateRows = `repeat(${ROWS}, var(--cell-size))`;
@@ -340,6 +370,13 @@
       li.textContent = `${g.name} (${g.r},${g.c})${clueTag}: ${g.expr}`;
       gateListEl.appendChild(li);
     }
+    const xorList = Array.isArray(P.xorGates) ? P.xorGates : [];
+    for (const xg of xorList) {
+      const li = document.createElement("li");
+      const clueTag = xg.clue != null ? ` [clue ${xg.clue}]` : "";
+      li.textContent = `${xg.name} (${xg.r},${xg.c})${clueTag}: ${xg.expr}`;
+      gateListEl.appendChild(li);
+    }
     const ineqList = Array.isArray(P.ineqGadgets) ? P.ineqGadgets : [];
     for (const ig of ineqList) {
       const li = document.createElement("li");
@@ -348,10 +385,11 @@
     }
     const terms = [];
     P.globalConstraint.coeffs.forEach((coef, i) => {
-      if (coef === 1) terms.push(`+x${i}`);
-      else if (coef === -1) terms.push(`-x${i}`);
-      else if (coef > 1) terms.push(`+${coef}x${i}`);
-      else if (coef < -1) terms.push(`${coef}x${i}`);
+      const vn = wireLabel(i, P.circuitKind);
+      if (coef === 1) terms.push(`+${vn}`);
+      else if (coef === -1) terms.push(`-${vn}`);
+      else if (coef > 1) terms.push(`+${coef}${vn}`);
+      else if (coef < -1) terms.push(`${coef}${vn}`);
     });
     const ineqNote =
       ineqList.length > 0
@@ -366,11 +404,13 @@
     }
 
     varLegendEl.innerHTML = "";
-    for (const v of activeVars) {
+    const legendVars =
+      P.circuitKind === "crossover-k5" ? [...activeVars, 7, 8, 9, 10] : activeVars;
+    for (const v of legendVars) {
       const chip = document.createElement("span");
       chip.className = "var-chip";
-      chip.style.setProperty("--chip-color", WIRE_COLORS[v]);
-      chip.textContent = `x${v}`;
+      chip.style.setProperty("--chip-color", wireColor(v));
+      chip.textContent = wireLabel(v, P.circuitKind);
       varLegendEl.appendChild(chip);
     }
     if (ineqList.length > 0) {
@@ -386,20 +426,35 @@
       P.maxGateDeg != null
         ? P.maxGateDeg
         : Math.max(...P.gates.map((g) => (g.deg != null ? g.deg : 4)));
-    const gateTag = maxGateDeg >= 5 ? ` · ${maxGateDeg}-var gates` : "";
+    const kindTag =
+      P.circuitKind === "crossover-k5"
+        ? " · K5 crossover"
+        : P.circuitKind === "weighted-2x"
+        ? " · weighted 2x gate"
+        : P.circuitKind === "chord-parallel"
+        ? " · parallel wires"
+        : maxGateDeg >= 5
+        ? ` · ${maxGateDeg}-var gates`
+        : "";
     const ineqTag = ineqList.length > 0 ? ` · ≥${P.ineqMinMines} corner ineq` : "";
     const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} · ${activeVars.length}-var ${satModeLabel}${gateTag}${ineqTag}`;
+      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} · ${activeVars.length}-var ${satModeLabel}${kindTag}${ineqTag}`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
     }
     if (factsSatEl) {
       const tag = localSols === 1 ? "Pure SAT" : "2 local SAT sols";
+      const extraKind =
+        P.circuitKind === "crossover-k5"
+          ? "K5 3-XOR crossover"
+          : P.circuitKind === "weighted-2x"
+          ? "weighted 2·x5"
+          : `max ${maxGateDeg}-var`;
       const iq = ineqList.length > 0 ? ` + ≥${P.ineqMinMines} ineq` : "";
-      factsSatEl.textContent = `${activeVars.length} vars · max ${maxGateDeg}-var · ${tag}${iq}`;
+      factsSatEl.textContent = `${activeVars.length} vars · ${extraKind} · ${tag}${iq}`;
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
@@ -913,10 +968,14 @@
             if (P.wireMeta[key]) {
               const { var: v, sign } = P.wireMeta[key];
               el.classList.add("xray-wire");
-              el.style.setProperty("--wire-color", WIRE_COLORS[v]);
+              el.style.setProperty("--wire-color", wireColor(v));
               const tag = document.createElement("span");
               tag.className = "wire-tag";
-              tag.textContent = sign ? `+${v}` : `-${v}`;
+              const shortV =
+                P.circuitKind === "crossover-k5" && v >= 7
+                  ? wireLabel(v, P.circuitKind)
+                  : String(v);
+              tag.textContent = sign ? `+${shortV}` : `-${shortV}`;
               el.appendChild(tag);
             } else if (ineqMetaMap[key]) {
               el.classList.add("xray-ineq");
