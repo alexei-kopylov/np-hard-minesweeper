@@ -607,6 +607,19 @@ body {
   opacity: 0.55;
 }
 
+.cell.xray-clutter {
+  box-shadow: inset 0 0 0 1px #64748b;
+  opacity: 0.72;
+}
+
+.cell.xray-ineq {
+  box-shadow: inset 0 0 0 2px #d97706;
+}
+
+.wire-tag.ineq-tag {
+  color: #b45309;
+}
+
 .wire-tag {
   position: absolute;
   bottom: 0;

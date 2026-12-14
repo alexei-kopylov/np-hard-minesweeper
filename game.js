@@ -22,6 +22,9 @@
 
   let gateMap = new Map();
   let insulationSet = new Set();
+  let clutterSet = new Set();
+  let ineqMetaMap = {};
+  let awaitingFirstClick = false;
 
   function syncPuzzleDerived() {
     ROWS = P.rows;
@@ -29,10 +32,12 @@
     TOTAL_MINES = P.totalMines;
     START_CELL = Array.isArray(P.startCell) ? P.startCell : null;
     gateMap = new Map();
-    for (const g of P.gates) {
+    for (const g of P.gates || []) {
       gateMap.set(`${g.r},${g.c}`, g);
     }
-    insulationSet = new Set(P.insulationMines.map(([r, c]) => `${r},${c}`));
+    insulationSet = new Set((P.insulationMines || []).map(([r, c]) => `${r},${c}`));
+    clutterSet = new Set((P.clutterMines || []).map(([r, c]) => `${r},${c}`));
+    ineqMetaMap = P.ineqMeta || {};
   }
   syncPuzzleDerived();
 
@@ -290,9 +295,41 @@
     // Populate circuit inspector metadata
     const activeVars = Array.isArray(P.activeVars) ? P.activeVars : [0, 1, 2, 3, 4, 5, 6, 7];
     const localSols = P.localSolutionsCount != null ? P.localSolutionsCount : 2;
-    const diffRaw = P.difficulty || "evil";
+    const diffRaw = P.difficulty || (difficultySelect ? difficultySelect.value : "hard");
     const diffLabel = diffRaw.charAt(0).toUpperCase() + diffRaw.slice(1);
     const circuitDescEl = document.getElementById("circuit-desc");
+    const subtitleEl = document.getElementById("subtitle");
+    const factsSeedEl = document.getElementById("facts-seed");
+    const factsSatEl = document.getElementById("facts-sat");
+    const factsGridEl = document.getElementById("facts-grid");
+    const factsStartEl = document.getElementById("facts-start");
+    const factsMinesEl = document.getElementById("facts-mines");
+    const factsWiresEl = document.getElementById("facts-wires");
+    const factsDiffEl = document.getElementById("facts-diff");
+    const howGlobalEl = document.getElementById("how-global-counts");
+
+    if (awaitingFirstClick) {
+      const gmLabel = gateModeSelect ? gateModeSelect.options[gateModeSelect.selectedIndex]?.text || "" : "";
+      if (circuitDescEl) circuitDescEl.textContent = "Click any square on the board to generate a verified SAT circuit.";
+      gateListEl.innerHTML = "";
+      globalEqEl.textContent = "";
+      varLegendEl.innerHTML = "";
+      if (subtitleEl) {
+        subtitleEl.textContent = `${diffLabel}${gmLabel ? ` · ${gmLabel}` : ""} · ${ROWS}×${COLS} · Click ANY square to generate a verified no-guess SAT puzzle`;
+      }
+      if (factsSeedEl) factsSeedEl.textContent = "Waiting for first click";
+      if (factsSatEl) factsSatEl.textContent = `${diffLabel} · ${gmLabel || "SAT"} (click any cell)`;
+      if (factsGridEl) factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
+      if (factsStartEl) factsStartEl.textContent = "Any square you click!";
+      if (factsMinesEl) factsMinesEl.textContent = "—";
+      if (factsWiresEl) factsWiresEl.textContent = "—";
+      if (factsDiffEl) factsDiffEl.textContent = `${diffLabel} (verified on first click)`;
+      if (howGlobalEl) {
+        howGlobalEl.textContent = "click any square on the board to generate a fresh verified SAT circuit + organic Minesweeper layout";
+      }
+      return;
+    }
+
     if (circuitDescEl) {
       circuitDescEl.textContent = `${P.gates.length} openable exact-cardinality SAT gates over ${activeVars.length} variables (${diffLabel}):`;
     }
@@ -303,6 +340,12 @@
       li.textContent = `${g.name} (${g.r},${g.c})${clueTag}: ${g.expr}`;
       gateListEl.appendChild(li);
     }
+    const ineqList = Array.isArray(P.ineqGadgets) ? P.ineqGadgets : [];
+    for (const ig of ineqList) {
+      const li = document.createElement("li");
+      li.textContent = `Ineq #${ig.id + 1} (${ig.corner}): >=${ig.minMines} mine (unique at ${ig.minMines}, alt ${ig.altMines})`;
+      gateListEl.appendChild(li);
+    }
     const terms = [];
     P.globalConstraint.coeffs.forEach((coef, i) => {
       if (coef === 1) terms.push(`+x${i}`);
@@ -310,10 +353,16 @@
       else if (coef > 1) terms.push(`+${coef}x${i}`);
       else if (coef < -1) terms.push(`${coef}x${i}`);
     });
-    if (localSols === 1) {
+    const ineqNote =
+      ineqList.length > 0
+        ? ` + ${ineqList.length} corner ineq (>=${P.ineqMinMines}, unique at ${P.ineqMinMines})`
+        : "";
+    if (localSols === 1 && ineqList.length === 0) {
       globalEqEl.textContent = `Pure SAT: unique local solution (global mine count = ${P.globalConstraint.target}, not even required!).`;
+    } else if (localSols === 1) {
+      globalEqEl.textContent = `Pure SAT + Corner Inequality: SAT forces corner <= ${P.ineqMinMines}, corner forces >= ${P.ineqMinMines} (total = ${P.globalConstraint.target}).`;
     } else {
-      globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")} = ${P.globalConstraint.target} (other local solution = ${P.altLocalMines})`;
+      globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")}${ineqNote} = ${P.globalConstraint.target} (other SAT sol = ${P.altLocalMines})`;
     }
 
     varLegendEl.innerHTML = "";
@@ -324,33 +373,33 @@
       chip.textContent = `x${v}`;
       varLegendEl.appendChild(chip);
     }
+    if (ineqList.length > 0) {
+      const chip = document.createElement("span");
+      chip.className = "var-chip";
+      chip.style.setProperty("--chip-color", "#d97706");
+      chip.textContent = `≥${P.ineqMinMines} ineq`;
+      varLegendEl.appendChild(chip);
+    }
 
     // Populate dynamic puzzle metadata in header & sidebar
-    const subtitleEl = document.getElementById("subtitle");
-    const factsSeedEl = document.getElementById("facts-seed");
-    const factsSatEl = document.getElementById("facts-sat");
-    const factsGridEl = document.getElementById("facts-grid");
-    const factsStartEl = document.getElementById("facts-start");
-    const factsMinesEl = document.getElementById("facts-mines");
-    const factsWiresEl = document.getElementById("facts-wires");
-    const factsDiffEl = document.getElementById("facts-diff");
-    const howGlobalEl = document.getElementById("how-global-counts");
     const maxGateDeg =
       P.maxGateDeg != null
         ? P.maxGateDeg
         : Math.max(...P.gates.map((g) => (g.deg != null ? g.deg : 4)));
-    const gateTag = maxGateDeg >= 5 ? " · 5-var gates" : "";
+    const gateTag = maxGateDeg >= 5 ? ` · ${maxGateDeg}-var gates` : "";
+    const ineqTag = ineqList.length > 0 ? ` · ≥${P.ineqMinMines} corner ineq` : "";
     const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} Single-Click Puzzle · ${activeVars.length}-var ${satModeLabel}${gateTag} · Click (${START_CELL[0]}, ${START_CELL[1]}) to start`;
+      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} · ${activeVars.length}-var ${satModeLabel}${gateTag}${ineqTag}`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
     }
     if (factsSatEl) {
-      const tag = localSols === 1 ? "Pure SAT (1 local sol)" : "Global count needed (2 local)";
-      factsSatEl.textContent = `${activeVars.length} vars · max ${maxGateDeg}-var gates · ${tag}`;
+      const tag = localSols === 1 ? "Pure SAT" : "2 local SAT sols";
+      const iq = ineqList.length > 0 ? ` + ≥${P.ineqMinMines} ineq` : "";
+      factsSatEl.textContent = `${activeVars.length} vars · max ${maxGateDeg}-var · ${tag}${iq}`;
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;
@@ -360,7 +409,13 @@
     }
     if (factsMinesEl) {
       const wireMines = P.wireMines != null ? P.wireMines : TOTAL_MINES - P.insulationCount;
-      factsMinesEl.textContent = `${TOTAL_MINES} (${P.insulationCount} walls + ${wireMines} wire)`;
+      const clutterC = P.clutterCount || 0;
+      const ineqM = P.ineqMinMines || 0;
+      const extra = [];
+      if (clutterC > 0) extra.push(`${clutterC} organic`);
+      if (ineqM > 0) extra.push(`${ineqM} ineq`);
+      const extraStr = extra.length > 0 ? ` + ${extra.join(" + ")}` : "";
+      factsMinesEl.textContent = `${TOTAL_MINES} (${P.insulationCount} walls + ${wireMines} wire${extraStr})`;
     }
     if (factsWiresEl) {
       const wireMines = P.wireMines != null ? P.wireMines : TOTAL_MINES - P.insulationCount;
@@ -373,7 +428,11 @@
       factsDiffEl.textContent = `${diffLabel} (${pw} pairwise, ${la1} lookahead)`;
     }
     if (howGlobalEl) {
-      if (localSols === 1) {
+      if (ineqList.length > 0 && localSols === 2) {
+        howGlobalEl.innerHTML = `corner inequality requires <code>≥${P.ineqMinMines}</code> mine${P.ineqMinMines > 1 ? "s" : ""} (unique at <code>${P.ineqMinMines}</code>), pinching the SAT circuit (<code>${TOTAL_MINES} vs ${P.altLocalMines}</code>) and corner simultaneously`;
+      } else if (ineqList.length > 0) {
+        howGlobalEl.innerHTML = `solving the SAT circuit leaves <code>≤${P.ineqMinMines}</code> mine${P.ineqMinMines > 1 ? "s" : ""} for the corner inequality (which needs <code>≥${P.ineqMinMines}</code>, uniquely solvable at <code>${P.ineqMinMines}</code>)`;
+      } else if (localSols === 1) {
         howGlobalEl.textContent = `this random SAT problem is uniquely solvable from its local gate clauses alone (total = ${TOTAL_MINES} mines)`;
       } else {
         howGlobalEl.innerHTML = `without it, this circuit has two valid mine layouts (<code>${TOTAL_MINES} vs ${P.altLocalMines}</code> mines)`;
@@ -573,6 +632,12 @@
 
     if (flagged[r][c]) return;
 
+    // Arbitrary first-click generation: generate a verified puzzle solvable from (r, c)!
+    if (awaitingFirstClick && typeof window.generateEvilPuzzle === "function") {
+      generateFromFirstClick(r, c, true);
+      return;
+    }
+
     if (isBatch) {
       const n = targets.length;
       openConfirmModal(
@@ -740,8 +805,8 @@
       }
     }
 
-    minesLeftEl.textContent = String(TOTAL_MINES - flagCount);
-    safeLeftEl.textContent = String(safeLeft);
+    minesLeftEl.textContent = awaitingFirstClick ? "---" : String(TOTAL_MINES - flagCount);
+    safeLeftEl.textContent = awaitingFirstClick ? "---" : String(safeLeft);
     btnUndo.disabled = history.length === 0;
     btnRedo.disabled = redoStack.length === 0;
     boardEl.classList.toggle("remaining-mode", showRemainingClues);
@@ -836,7 +901,7 @@
               el.dataset.hyp = h;
               el.style.setProperty("--hyp-color", letterColor(h));
               el.removeAttribute("title");
-            } else if (isStartCell) {
+            } else if (isStartCell && !awaitingFirstClick) {
               el.classList.add("start-cell");
               el.title = "Start here — click to reveal the opening region";
             } else {
@@ -844,7 +909,7 @@
             }
           }
 
-          if (xray) {
+          if (xray && !awaitingFirstClick) {
             if (P.wireMeta[key]) {
               const { var: v, sign } = P.wireMeta[key];
               el.classList.add("xray-wire");
@@ -853,8 +918,16 @@
               tag.className = "wire-tag";
               tag.textContent = sign ? `+${v}` : `-${v}`;
               el.appendChild(tag);
+            } else if (ineqMetaMap[key]) {
+              el.classList.add("xray-ineq");
+              const tag = document.createElement("span");
+              tag.className = "wire-tag ineq-tag";
+              tag.textContent = "≥1";
+              el.appendChild(tag);
             } else if (insulationSet.has(key)) {
               el.classList.add("xray-wall");
+            } else if (clutterSet.has(key)) {
+              el.classList.add("xray-clutter");
             }
           }
         }
@@ -923,15 +996,18 @@
 
   btnResolveTrivial.addEventListener("click", () => {
     if (status !== "playing") return;
+    if (awaitingFirstClick && typeof window.generateEvilPuzzle === "function") {
+      generateFromFirstClick(Math.floor(ROWS / 2), Math.floor(COLS / 2), false);
+    }
     let anyChange = false;
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const key = `${r},${c}`;
-        if (P.mines[r][c] === 0 && !P.wireMeta[key] && !revealed[r][c]) {
+        if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key] && !revealed[r][c]) {
           anyChange = true;
           break;
         }
-        if (insulationSet.has(key) && !flagged[r][c]) {
+        if ((insulationSet.has(key) || clutterSet.has(key)) && !flagged[r][c]) {
           anyChange = true;
           break;
         }
@@ -944,11 +1020,11 @@
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const key = `${r},${c}`;
-        if (P.mines[r][c] === 0 && !P.wireMeta[key]) {
+        if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key]) {
           revealed[r][c] = true;
           flagged[r][c] = false;
           hyp[r][c] = null;
-        } else if (insulationSet.has(key)) {
+        } else if (insulationSet.has(key) || clutterSet.has(key)) {
           flagged[r][c] = true;
           hyp[r][c] = null;
         }
@@ -966,6 +1042,7 @@
   });
 
   function loadPuzzle(nextPuzzle) {
+    awaitingFirstClick = false;
     P = nextPuzzle;
     window.EVIL_PUZZLE = nextPuzzle;
     hoveredCell = null;
@@ -974,26 +1051,73 @@
     initState();
   }
 
-  function startNewPuzzle() {
+  function prepareBlankBoard() {
+    if (typeof window.getTargetBoardSize !== "function") return;
+    const diff = difficultySelect ? difficultySelect.value : "hard";
+    const gateMode = gateModeSelect ? gateModeSelect.value : "5";
+    const { rows, cols } = window.getTargetBoardSize(diff, gateMode);
+    awaitingFirstClick = true;
+    P = {
+      id: "pending",
+      seed: null,
+      difficulty: diff,
+      rows,
+      cols,
+      startCell: null,
+      totalMines: 0,
+      mines: Array.from({ length: rows }, () => Array(cols).fill(0)),
+      numbers: Array.from({ length: rows }, () => Array(cols).fill(0)),
+      initialRevealed: Array.from({ length: rows }, () => Array(cols).fill(false)),
+      insulationMines: [],
+      clutterMines: [],
+      gates: [],
+      wireMeta: {},
+      ineqMeta: {},
+      ineqGadgets: [],
+      globalConstraint: { const: 0, coeffs: [], target: 0 },
+    };
+    hoveredCell = null;
+    syncPuzzleDerived();
+    buildBoardDOM();
+    initState();
+  }
+
+  function generateFromFirstClick(r, c, autoReveal = true) {
     if (typeof window.generateEvilPuzzle !== "function") return;
     const diff = difficultySelect ? difficultySelect.value : "hard";
-    const gateMode = gateModeSelect ? gateModeSelect.value : "4";
-    const prevSeed = P.seed;
-    let next = window.generateEvilPuzzle({ difficulty: diff, gateMode });
-    if (next.seed === prevSeed) {
-      next = window.generateEvilPuzzle({ seed: (prevSeed + 1) >>> 0, difficulty: diff, gateMode });
-    }
+    const gateMode = gateModeSelect ? gateModeSelect.value : "5";
+    const next = window.generateEvilPuzzle({
+      difficulty: diff,
+      gateMode,
+      startCell: [r, c],
+      targetRows: ROWS,
+      targetCols: COLS,
+    });
     loadPuzzle(next);
+    if (autoReveal) {
+      startTimerIfNeeded();
+      pushHistory();
+      revealCell(r, c);
+      checkWin();
+      renderAll();
+    }
+  }
+
+  function startNewPuzzle() {
+    if (typeof window.generateEvilPuzzle !== "function") return;
+    prepareBlankBoard();
   }
 
   if (difficultySelect) {
     difficultySelect.addEventListener("change", () => {
       difficultySelect.blur();
+      if (awaitingFirstClick) prepareBlankBoard();
     });
   }
   if (gateModeSelect) {
     gateModeSelect.addEventListener("change", () => {
       gateModeSelect.blur();
+      if (awaitingFirstClick) prepareBlankBoard();
     });
   }
 
@@ -1118,6 +1242,10 @@
     }
   });
 
-  buildBoardDOM();
-  initState();
+  if (typeof window.generateEvilPuzzle === "function" && typeof window.getTargetBoardSize === "function") {
+    prepareBlankBoard();
+  } else {
+    buildBoardDOM();
+    initState();
+  }
 })();

@@ -508,26 +508,70 @@
     for (let i = 1; i < p; i++) {
       out.push("P".repeat(i) + "S" + "P".repeat(p - i));
     }
+    if (out.length === 0 && p >= 1) {
+      out.push("P".repeat(p) + "S");
+    }
     return out;
   }
 
-  function buildBoardFromSAT(sat, rng) {
+  // Places an outer straight middle segment from t1 to t2, optionally inserting an
+  // inward 'PP' bump (for offset=9, span >= 19) with 'PP' at both ends and the single 'S'
+  // centered inside the bump bottom, making the board 100% bidirectional (interior <-> outer moat)!
+  function placeStraightOuterMiddle(placeWire, placeTurn, t1r, t1c, t2r, t2c, odr, odc, adr, adc, span, v, sStart, useBump, rng) {
+    if (!useBump || span < 19) {
+      const mb = pick(rng, blocks1Mod3(span));
+      const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, sStart);
+      if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Straight outer alignment error");
+      return sm;
+    }
+    // Put pure P blocks in bump bottom ("PP" for span=19, "PPP" for span=22) so the PP gap
+    // ALWAYS crosses bidirectionally (interior <-> outer moat!), and put the single S in right ("PSP").
+    const botP = (span - 13) / 3;
+    const botBlocks = "P".repeat(botP);
+    let curS;
+    let er, ec;
+    [er, ec, curS] = placeWire(t1r + adr, t1c + adc, adr, adc, "PP", v, sStart);
+    const to1r = er + adr, to1c = ec + adc;
+    placeTurn(to1r, to1c, adr, adc, -odr, -odc);
+    [er, ec, curS] = placeWire(to1r - odr, to1c - odc, -odr, -odc, "P", v, 1 - curS);
+    const ti1r = er - odr, ti1c = ec - odc;
+    placeTurn(ti1r, ti1c, -odr, -odc, adr, adc);
+    [er, ec, curS] = placeWire(ti1r + adr, ti1c + adc, adr, adc, botBlocks, v, 1 - curS);
+    const ti2r = er + adr, ti2c = ec + adc;
+    placeTurn(ti2r, ti2c, adr, adc, odr, odc);
+    [er, ec, curS] = placeWire(ti2r + odr, ti2c + odc, odr, odc, "P", v, 1 - curS);
+    const to2r = er + odr, to2c = ec + odc;
+    placeTurn(to2r, to2c, odr, odc, adr, adc);
+    [er, ec, curS] = placeWire(to2r + adr, to2c + adc, adr, adc, "PSP", v, 1 - curS);
+    if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Inward P-bump alignment error");
+    return curS;
+  }
+
+  function buildBoardFromSAT(sat, rng, needBidirectional = false) {
     const activeOuterSet = new Set(sat.activeOuter);
     const { oFlip, st2, sInit } = sat;
 
+    // When all 4 outer wires are active and an interior startCell is requested,
+    // use dxW=10 on st2=1 with offset=9 ('PPP' legs) + inward bump on x4 (span=19)
+    // so the board is 100% bidirectionally openable from ANY interior quadrant!
+    const bumpSideIdx =
+      needBidirectional && activeOuterSet.size === 4 && oFlip[4] === 0 ? 0 : -1;
+
     const dyN = 7;
     const dyS = st2 === 0 ? 7 : 13;
-    const dxW = 7;
-    const dxE = st2 === 0 ? 7 : 10;
+    const dxW = bumpSideIdx === 0 ? 10 : 7;
+    const dxE = bumpSideIdx === 0 || st2 === 1 ? 10 : 7;
 
-    const sidePad = (v) => {
+    const sidePad = (si) => {
+      const v = 4 + si;
       if (!activeOuterSet.has(v)) return 4;
+      if (si === bumpSideIdx) return 11;
       return oFlip[v] === 1 ? 12 : 8;
     };
-    const padN = sidePad(4);
-    const padE = sidePad(5);
-    const padS = sidePad(6);
-    const padW = sidePad(7);
+    const padN = sidePad(0);
+    const padE = sidePad(1);
+    const padS = sidePad(2);
+    const padW = sidePad(3);
 
     const H = padN + dyN + dyS + 1 + padS;
     const W = padW + dxW + dxE + 1 + padE;
@@ -619,12 +663,14 @@
     }
 
     if (st2 === 0) {
-      placeInnerStraight(0, 0, sInit[0], "PP", "PP");
+      const nB = dxW === 10 ? "PPP" : "PP";
+      const eB = dxE === 10 ? "PPP" : "PP";
+      placeInnerStraight(0, 0, sInit[0], nB, eB);
       placeInnerStraight(1, 1, sInit[1], "PP", "PP");
-      placeInnerStraight(2, 2, sInit[2], "PP", "PP");
+      placeInnerStraight(2, 2, sInit[2], eB, nB);
       placeInnerStraight(3, 3, sInit[3], "PP", "PP");
     } else {
-      placeInnerStraight(0, 0, sInit[0], "PP", "PPP");
+      placeInnerStraight(0, 0, sInit[0], dxW === 10 ? "PPP" : "PP", "PPP");
       placeInnerStraight(1, 1, sInit[1], "PP", "PPPP");
       let s = sInit[2];
       [, , s] = placeWire(r0 + 1, c0, 1, 0, "P", 2, s); placeTurn(r0 + 3, c0, 1, 0, 0, 1);
@@ -639,7 +685,7 @@
       put(sr, sc - 1, "M"); put(sr, sc, "M"); put(sr, sc + 1, "M");
       put(sr + 1, sc - 1, "M"); put(sr + 1, sc + 1, "M");
       placeWire(sr, sc + 2, 0, 1, "P", 2, 1 - s);
-      placeWire(sr, sc - 2, 0, -1, "PPPP", 2, 1 - s);
+      placeWire(sr, sc - 2, 0, -1, dxW === 10 ? "PPPPP" : "PPPP", 2, 1 - s);
       placeInnerStraight(3, 3, sInit[3], "PPPP", "PP");
     }
 
@@ -663,20 +709,34 @@
       let sStart = sInit[v];
 
       if (oFlip[v] === 0) {
-        const mb = pick(rng, blocks1Mod3(span));
-        put(r1 + odr, c1 + odc, { v, s: sStart });
-        put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
-        put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
-        const t1r = r1 + 5 * odr, t1c = c1 + 5 * odc;
-        placeTurn(t1r, t1c, odr, odc, adr, adc);
-        const t2r = r2 + 5 * odr, t2c = c2 + 5 * odc;
-        placeTurn(t2r, t2c, adr, adc, -odr, -odc);
-        const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, 1 - sStart);
-        if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Straight outer alignment error");
-        const s2 = 1 - sm;
-        put(r2 + 4 * odr, c2 + 4 * odc, { v, s: s2 });
-        put(r2 + 3 * odr, c2 + 3 * odc, { v, s: 1 - s2 });
-        put(r2 + odr, c2 + odc, { v, s: s2 });
+        if (sideIdx === bumpSideIdx) {
+          // Offset=9 ('PPP' legs) + inward bump -> 100% bidirectional (interior <-> outer moat)!
+          const [, , es] = placeWire(r1 + odr, c1 + odc, odr, odc, "PPP", v, sStart);
+          const t1r = r1 + 9 * odr, t1c = c1 + 9 * odc;
+          placeTurn(t1r, t1c, odr, odc, adr, adc);
+          const t2r = r2 + 9 * odr, t2c = c2 + 9 * odc;
+          placeTurn(t2r, t2c, adr, adc, -odr, -odc);
+          const sm = placeStraightOuterMiddle(
+            placeWire, placeTurn, t1r, t1c, t2r, t2c, odr, odc, adr, adc, span, v, 1 - es, true, rng
+          );
+          const [er2, ec2] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PPP", v, 1 - sm);
+          if (er2 - odr !== r2 || ec2 - odc !== c2) throw new Error("Bumped outer leg2 error");
+        } else {
+          const mb = pick(rng, blocks1Mod3(span));
+          put(r1 + odr, c1 + odc, { v, s: sStart });
+          put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
+          put(r1 + 4 * odr, c1 + 4 * odc, { v, s: sStart });
+          const t1r = r1 + 5 * odr, t1c = c1 + 5 * odc;
+          placeTurn(t1r, t1c, odr, odc, adr, adc);
+          const t2r = r2 + 5 * odr, t2c = c2 + 5 * odc;
+          placeTurn(t2r, t2c, adr, adc, -odr, -odc);
+          const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, 1 - sStart);
+          if (er + adr !== t2r || ec + adc !== t2c) throw new Error("Straight outer alignment error");
+          const s2 = 1 - sm;
+          put(r2 + 4 * odr, c2 + 4 * odc, { v, s: s2 });
+          put(r2 + 3 * odr, c2 + 3 * odc, { v, s: 1 - s2 });
+          put(r2 + odr, c2 + odc, { v, s: s2 });
+        }
       } else {
         // Keep South staircase starting at C3 when x2 staircase splitter is at c0 + 6
         const rev = sideIdx === 2 && st2 === 1 ? true : rng() < 0.5;
@@ -711,7 +771,7 @@
     return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]) };
   }
 
-  function build5VarBoardFromSAT(sat, rng) {
+  function build5VarBoardFromSAT(sat, rng, needBidirectional = false) {
     const activeOuterSet = new Set(sat.activeOuter);
     const { oFlip, st2, sInit } = sat;
 
@@ -720,7 +780,8 @@
     const dxW = 10;
     const dxE = 13;
 
-    const padN = 9;
+    const bump5N = needBidirectional && activeOuterSet.size === 4;
+    const padN = bump5N ? 11 : 9;
     const padE = 9;
     const padS = activeOuterSet.has(6) ? (oFlip[6] === 1 ? 12 : 8) : 4;
     const padW = activeOuterSet.has(7) ? (oFlip[7] === 1 ? 12 : 8) : 4;
@@ -837,22 +898,26 @@
       placeInnerStraight(3, 3, sInit[3], "PPPP", "PPP");
     }
 
-    // Outer x4 (N) and x5 (E): offset=6, 'PP' legs so exterior-U (-1,+1) on C1 opens cleanly!
+    // Outer x4 (N) and x5 (E): offset=6 ('PP' legs) normally, or offset=9 ('PPP' legs) + inward bump on x4
+    // when needBidirectional && all 4 outer wires active so interior clicks also open the outer moat!
     for (const [v, r1, c1, r2, c2, odr, odc, adr, adc] of [
       [4, rTop, cLeft, rTop, cRight, -1, 0, 0, 1],
       [5, rTop, cRight, rBot, cRight, 0, 1, 1, 0],
     ]) {
       const span = Math.abs(r2 - r1) + Math.abs(c2 - c1) - 1;
-      const mb = pick(rng, blocks1Mod3(span));
       const sStart = sInit[v];
-      const [, , es] = placeWire(r1 + odr, c1 + odc, odr, odc, "PP", v, sStart);
-      const t1r = r1 + 6 * odr, t1c = c1 + 6 * odc;
+      const useBump = v === 4 && bump5N;
+      const legB = useBump ? "PPP" : "PP";
+      const legOff = useBump ? 9 : 6;
+      const [, , es] = placeWire(r1 + odr, c1 + odc, odr, odc, legB, v, sStart);
+      const t1r = r1 + legOff * odr, t1c = c1 + legOff * odc;
       placeTurn(t1r, t1c, odr, odc, adr, adc);
-      const t2r = r2 + 6 * odr, t2c = c2 + 6 * odc;
+      const t2r = r2 + legOff * odr, t2c = c2 + legOff * odc;
       placeTurn(t2r, t2c, adr, adc, -odr, -odc);
-      const [er, ec, sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, 1 - es);
-      if (er + adr !== t2r || ec + adc !== t2c) throw new Error("5var outer N/E alignment error");
-      const [er2, ec2] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PP", v, 1 - sm);
+      const sm = placeStraightOuterMiddle(
+        placeWire, placeTurn, t1r, t1c, t2r, t2c, odr, odc, adr, adc, span, v, 1 - es, useBump, rng
+      );
+      const [er2, ec2] = placeWire(t2r - odr, t2c - odc, -odr, -odc, legB, v, 1 - sm);
       if (er2 - odr !== r2 || ec2 - odc !== c2) throw new Error("5var outer N/E leg2 error");
     }
 
@@ -951,12 +1016,309 @@
     return { H, W, g: fg, gateCoords: fGates };
   }
 
-  function verifySingleClickCascade(H, W, g, numbers, mines, startCell) {
+  function getTargetBoardSize(difficulty = "hard", gateMode = "5") {
+    const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
+    const gm = gateMode === "4" || gateMode === "mixed" ? gateMode : "5";
+    if (gm === "4") {
+      return { rows: 46, cols: 50 };
+    }
+    if (diff === "evil") return { rows: 48, cols: 50 };
+    return { rows: 44, cols: 48 };
+  }
+
+  // Returns up to maxResults valid (flipH, flipV, offR, offC) embeddings of rawBoard inside
+  // targetH x targetW such that startCell [sr, sc] has a completely clean 3x3 neighborhood (0-cell!).
+  function findEmbeddingsForStartCell(raw, targetH, targetW, startCell, rng, maxResults = 6) {
+    let { H, W, g, gateCoords } = raw;
+    if (H > W) {
+      const ng = Array.from({ length: W }, (_, r) =>
+        Array.from({ length: H }, (_, c) => g[c][r])
+      );
+      gateCoords = gateCoords.map(([gr, gc]) => [gc, gr]);
+      [H, W] = [W, H];
+      g = ng;
+    }
+    const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
+    let minR = H, maxR = -1, minC = W, maxC = -1;
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) {
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+      }
+    }
+    const boxH = maxR - minR + 1;
+    const boxW = maxC - minC + 1;
+    // Always keep >= 2 empty border rows/cols around the tight circuit box so the outer moat
+    // forms one unbroken 0-flood around all 4 sides!
+    if (boxH + 4 > targetH || boxW + 4 > targetW) return [];
+
+    const occ = Array.from({ length: boxH }, (_, r) =>
+      Array.from({ length: boxW }, (_, c) => {
+        const rr = r + minR, cc = c + minC;
+        return g[rr][cc] !== "." || gateSet.has(`${rr},${cc}`);
+      })
+    );
+
+    const [cr, cc] = startCell;
+    const goodChoices = [];
+
+    for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+      for (let offR = 2; offR <= targetH - boxH - 2; offR++) {
+        for (let offC = 2; offC <= targetW - boxW - 2; offC++) {
+          let clean3 = true;
+          for (let dr = -1; dr <= 1 && clean3; dr++) {
+            for (let dc = -1; dc <= 1 && clean3; dc++) {
+              const rr = cr + dr, ccc = cc + dc;
+              if (rr < 0 || rr >= targetH || ccc < 0 || ccc >= targetW) continue;
+              const br = rr - offR, bc = ccc - offC;
+              if (br >= 0 && br < boxH && bc >= 0 && bc < boxW) {
+                const or = fv ? boxH - 1 - br : br;
+                const oc = fh ? boxW - 1 - bc : bc;
+                if (occ[or][oc]) clean3 = false;
+              }
+            }
+          }
+          if (clean3) goodChoices.push([fh, fv, offR, offC]);
+        }
+      }
+    }
+
+    for (let i = goodChoices.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [goodChoices[i], goodChoices[j]] = [goodChoices[j], goodChoices[i]];
+    }
+    const combined = goodChoices.slice(0, maxResults);
+
+    return combined.map(([fh, fv, offR, offC]) => {
+      const fg = Array.from({ length: targetH }, () => Array(targetW).fill("."));
+      for (let br = 0; br < boxH; br++) {
+        for (let bc = 0; bc < boxW; bc++) {
+          const or = fv ? boxH - 1 - br : br;
+          const oc = fh ? boxW - 1 - bc : bc;
+          fg[offR + br][offC + bc] = g[minR + or][minC + oc];
+        }
+      }
+      const fGates = gateCoords.map(([gr, gc]) => {
+        const br = fv ? boxH - 1 - (gr - minR) : gr - minR;
+        const bc = fh ? boxW - 1 - (gc - minC) : gc - minC;
+        return [offR + br, offC + bc];
+      });
+      return { H: targetH, W: targetW, g: fg, gateCoords: fGates };
+    });
+  }
+
+  // Place 1 or 2 compact 2x4 corner inequality gadgets:
+  // Each gadget has 3 covered cells {a, b, c} with clues (a + b = 1) and (b + c = 1),
+  // shielded by 3 auto-flagged walls. Valid mine counts are {1, 2} (unique at 1: a=0, b=1, c=0).
+  // Combined with the main SAT global mine budget (M_min + n), main imposes <= n while
+  // corners impose >= n, pinching both simultaneously to a unique solution!
+  function placeCornerInequalityGadgets(H, W, g, gateSet, startCell, wantCount, rng) {
+    if (wantCount <= 0) return [];
+    const cornerSpecs = [];
+    // 4 corners x 2 orientations (horizontal 2x4 along edge, vertical 4x2 along edge)
+    const corners = [
+      { r0: 0, c0: 0, dr: 1, dc: 1, name: "top-left" },
+      { r0: 0, c0: W - 1, dr: 1, dc: -1, name: "top-right" },
+      { r0: H - 1, c0: 0, dr: -1, dc: 1, name: "bottom-left" },
+      { r0: H - 1, c0: W - 1, dr: -1, dc: -1, name: "bottom-right" },
+    ];
+    for (const cn of corners) {
+      cornerSpecs.push({ ...cn, swap: false });
+      cornerSpecs.push({ ...cn, swap: true });
+    }
+    for (let i = cornerSpecs.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [cornerSpecs[i], cornerSpecs[j]] = [cornerSpecs[j], cornerSpecs[i]];
+    }
+
+    const usedCorners = new Set();
+    const placed = [];
+
+    for (const spec of cornerSpecs) {
+      if (placed.length >= wantCount) break;
+      if (usedCorners.has(spec.name)) continue;
+
+      const mapPt = (lr, lc) =>
+        spec.swap
+          ? [spec.r0 + lc * spec.dr, spec.c0 + lr * spec.dc]
+          : [spec.r0 + lr * spec.dr, spec.c0 + lc * spec.dc];
+
+      // Verify 3x5 footprint (gadget + 1-cell clean clue border) is completely empty & away from startCell
+      let clear = true;
+      for (let lr = 0; lr <= 2 && clear; lr++) {
+        for (let lc = 0; lc <= 4 && clear; lc++) {
+          const [r, c] = mapPt(lr, lc);
+          if (r < 0 || r >= H || c < 0 || c >= W) { clear = false; break; }
+          if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) { clear = false; break; }
+          if (Math.abs(r - startCell[0]) <= 1 && Math.abs(c - startCell[1]) <= 1) {
+            clear = false;
+            break;
+          }
+          // Check distance >= 2 from any wire, gate, or existing ineq cell around the 2x4 body
+          if (lr <= 1 && lc <= 3) {
+            for (let nr = Math.max(0, r - 2); nr <= Math.min(H - 1, r + 2) && clear; nr++) {
+              for (let nc = Math.max(0, c - 2); nc <= Math.min(W - 1, c + 2) && clear; nc++) {
+                const cell = g[nr][nc];
+                if (typeof cell === "object" || gateSet.has(`${nr},${nc}`)) clear = false;
+              }
+            }
+          }
+        }
+      }
+      if (!clear) continue;
+
+      const id = placed.length;
+      const cPos = mapPt(0, 0); // c: safe (0) in unique min solution
+      const bPos = mapPt(0, 1); // b: mine (1) in unique min solution
+      const aPos = mapPt(0, 2); // a: safe (0) in unique min solution
+      const w1 = mapPt(0, 3);
+      const w2 = mapPt(1, 3);
+      const w3 = mapPt(1, 1);
+
+      g[cPos[0]][cPos[1]] = { ineq: id, idx: 2, isMine: 0 };
+      g[bPos[0]][bPos[1]] = { ineq: id, idx: 1, isMine: 1 };
+      g[aPos[0]][aPos[1]] = { ineq: id, idx: 0, isMine: 0 };
+      g[w1[0]][w1[1]] = "M";
+      g[w2[0]][w2[1]] = "M";
+      g[w3[0]][w3[1]] = "M";
+
+      usedCorners.add(spec.name);
+      placed.push({
+        id,
+        corner: spec.name,
+        minMines: 1,
+        altMines: 2,
+        cells: [aPos, bPos, cPos],
+        walls: [w1, w2, w3],
+      });
+    }
+    return placed;
+  }
+
+  function computeNumbers(H, W, mines) {
+    return Array.from({ length: H }, (_, r) =>
+      Array.from({ length: W }, (_, c) => {
+        let sum = 0;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < H && nc >= 0 && nc < W) sum += mines[nr][nc];
+          }
+        }
+        return sum;
+      })
+    );
+  }
+
+  // Sprinkle organic random Minesweeper mines into empty spaces (away from wires/gates/inequalities
+  // and away from startCell's 3x3), then iteratively prune any mine that breaks 100% deterministic
+  // single-click solvability from startCell.
+  function addOrganicClutter(H, W, g, gateSet, startCell, mines, rng, density = 0.14) {
+    const prot = Array.from({ length: H }, () => Array(W).fill(false));
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const x = g[r][c];
+        const isSensitive = typeof x === "object" || gateSet.has(`${r},${c}`);
+        if (isSensitive) {
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const nr = r + dr, nc = c + dc;
+              if (nr >= 0 && nr < H && nc >= 0 && nc < W) prot[nr][nc] = true;
+            }
+          }
+        }
+      }
+    }
+    // Keep 3x3 around startCell mine-free so first click always opens a 0-flood
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nr = startCell[0] + dr, nc = startCell[1] + dc;
+        if (nr >= 0 && nr < H && nc >= 0 && nc < W) prot[nr][nc] = true;
+      }
+    }
+
+    const candidates = [];
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (g[r][c] === "." && !prot[r][c]) candidates.push([r, c]);
+      }
+    }
+    for (const [r, c] of candidates) {
+      if (rng() < density) {
+        g[r][c] = "C";
+        mines[r][c] = 1;
+      }
+    }
+
+    for (let pass = 0; pass < 8; pass++) {
+      const numbers = computeNumbers(H, W, mines);
+      let cascade;
+      try {
+        cascade = verifySingleClickCascade(H, W, g, numbers, mines, startCell, true);
+      } catch (_err) {
+        cascade = null;
+      }
+      if (cascade && cascade.ok) {
+        return { numbers, cascade };
+      }
+      // Remove any unflagged clutter mine or clutter mine within radius 2 of an unopened safe / unflagged wall cell
+      let removed = 0;
+      if (cascade) {
+        for (let r = 0; r < H; r++) {
+          for (let c = 0; c < W; c++) {
+            if (g[r][c] !== "C") continue;
+            let bad = !cascade.flagged[r][c];
+            if (!bad) {
+              for (let dr = -2; dr <= 2 && !bad; dr++) {
+                for (let dc = -2; dc <= 2 && !bad; dc++) {
+                  const nr = r + dr, nc = c + dc;
+                  if (nr >= 0 && nr < H && nc >= 0 && nc < W) {
+                    if (g[nr][nc] === "." && !cascade.opened[nr][nc]) bad = true;
+                    if (g[nr][nc] === "M" && !cascade.flagged[nr][nc]) bad = true;
+                  }
+                }
+              }
+            }
+            if (bad) {
+              g[r][c] = ".";
+              mines[r][c] = 0;
+              removed++;
+            }
+          }
+        }
+      }
+      if (!cascade || removed === 0) {
+        // Fallback: clear all clutter mines and return clean base cascade
+        for (const [r, c] of candidates) {
+          if (g[r][c] === "C") { g[r][c] = "."; mines[r][c] = 0; }
+        }
+        const cleanNums = computeNumbers(H, W, mines);
+        const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, false);
+        return { numbers: cleanNums, cascade: cleanCasc };
+      }
+    }
+
+    // Final safety cleanup
+    for (const [r, c] of candidates) {
+      if (g[r][c] === "C") { g[r][c] = "."; mines[r][c] = 0; }
+    }
+    const cleanNums = computeNumbers(H, W, mines);
+    const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, false);
+    return { numbers: cleanNums, cascade: cleanCasc };
+  }
+
+  function verifySingleClickCascade(H, W, g, numbers, mines, startCell, returnMaps = false) {
     const opened = Array.from({ length: H }, () => Array(W).fill(false));
     const flagged = Array.from({ length: H }, () => Array(W).fill(false));
     let openedCount = 0;
     let flaggedCount = 0;
     const openList = [];
+    const isDeterministicMine = (val) => val === "M" || val === "C";
 
     function openCell(sr, sc) {
       if (opened[sr][sc]) return;
@@ -1016,7 +1378,7 @@
         } else if (rem === cov.length) {
           for (const id of cov) {
             const nr = Math.floor(id / W), nc = id % W;
-            if (g[nr][nc] !== "M") throw new Error(`Flagged non-wall at (${nr},${nc})`);
+            if (!isDeterministicMine(g[nr][nc])) throw new Error(`Flagged non-wall at (${nr},${nc})`);
             if (!flagged[nr][nc]) { flagged[nr][nc] = true; flaggedCount++; }
           }
           changed = true;
@@ -1055,7 +1417,7 @@
             if (r2 - r1 === only2.length && (only2.length > 0 || only1.length > 0)) {
               for (const id of only2) {
                 const nr = Math.floor(id / W), nc = id % W;
-                if (g[nr][nc] !== "M") throw new Error(`1-2 flagged non-wall (${nr},${nc})`);
+                if (!isDeterministicMine(g[nr][nc])) throw new Error(`1-2 flagged non-wall (${nr},${nc})`);
                 if (!flagged[nr][nc]) { flagged[nr][nc] = true; flaggedCount++; }
               }
               for (const id of only1) openCell(Math.floor(id / W), id % W);
@@ -1079,24 +1441,42 @@
     for (let r = 0; r < H; r++) {
       for (let c = 0; c < W; c++) {
         if (g[r][c] === ".") expectedSafe++;
-        else if (g[r][c] === "M") expectedM++;
+        else if (isDeterministicMine(g[r][c])) expectedM++;
       }
     }
-    return {
+    const out = {
       ok: openedCount === expectedSafe && flaggedCount === expectedM,
       firstClickOpened,
       expectedSafe,
     };
+    if (returnMaps) {
+      out.opened = opened;
+      out.flagged = flagged;
+    }
+    return out;
   }
 
   function generateEvilPuzzle(inputSeed, difficulty = "hard", gateMode = "4") {
     let seedArg = inputSeed;
     let diff = difficulty;
     let gMode = gateMode;
+    let reqStartCell = null;
+    let reqRows = null;
+    let reqCols = null;
+    let enableClutter = true;
+    let enableInequality = true;
+
     if (typeof inputSeed === "object" && inputSeed !== null) {
       seedArg = inputSeed.seed;
       diff = inputSeed.difficulty || "hard";
       gMode = inputSeed.gateMode || "4";
+      if (Array.isArray(inputSeed.startCell) && inputSeed.startCell.length === 2) {
+        reqStartCell = [inputSeed.startCell[0] | 0, inputSeed.startCell[1] | 0];
+      }
+      if (typeof inputSeed.targetRows === "number") reqRows = inputSeed.targetRows | 0;
+      if (typeof inputSeed.targetCols === "number") reqCols = inputSeed.targetCols | 0;
+      if (typeof inputSeed.clutter === "boolean") enableClutter = inputSeed.clutter;
+      if (typeof inputSeed.inequality === "boolean") enableInequality = inputSeed.inequality;
     } else if (typeof inputSeed === "string") {
       diff = inputSeed;
       seedArg = undefined;
@@ -1113,7 +1493,7 @@
         : ((Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0);
     const rng = mulberry32(seed);
 
-    for (let attempt = 0; attempt < 25; attempt++) {
+    for (let attempt = 0; attempt < 35; attempt++) {
       const use5Var = gMode === "5" ? true : gMode === "mixed" ? rng() < 0.5 : false;
 
       // Stage 1: Generate a random SAT problem at the requested difficulty & gate size
@@ -1123,16 +1503,45 @@
       const numVars = sat.numVars || 8;
 
       // Stage 2: Compile the SAT problem into a landscape single-click Minesweeper board
-      const flipH = rng() < 0.5;
-      const flipV = rng() < 0.5;
+      // If startCell is away from the outer border (interior click), build a bidirectional outer bump
+      // so interior 0-cells also cross outward into the outer moat!
+      const defSize = getTargetBoardSize(diff, gMode);
+      const tH = reqRows || defSize.rows;
+      const tW = reqCols || defSize.cols;
+      const isInteriorClick =
+        reqStartCell &&
+        reqStartCell[0] >= 4 &&
+        reqStartCell[0] <= tH - 5 &&
+        reqStartCell[1] >= 4 &&
+        reqStartCell[1] <= tW - 5;
       const rawBoard = use5Var
-        ? build5VarBoardFromSAT(sat, rng)
-        : buildBoardFromSAT(sat, rng);
-      const board = orientBoard(rawBoard, flipH, flipV);
+        ? build5VarBoardFromSAT(sat, rng, !!isInteriorClick)
+        : buildBoardFromSAT(sat, rng, !!isInteriorClick);
+
+      let candidates;
+      let startCell;
+      if (reqStartCell) {
+        const sr = Math.max(0, Math.min(tH - 1, reqStartCell[0]));
+        const sc = Math.max(0, Math.min(tW - 1, reqStartCell[1]));
+        startCell = [sr, sc];
+        candidates = findEmbeddingsForStartCell(rawBoard, tH, tW, startCell, rng, 6);
+        if (candidates.length === 0) continue;
+      } else {
+        const flipH = rng() < 0.5;
+        const flipV = rng() < 0.5;
+        candidates = [orientBoard(rawBoard, flipH, flipV)];
+        startCell = [0, 0];
+      }
+
+      for (const board of candidates) {
       const { H, W, g, gateCoords } = board;
       const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
 
-      // Verify zero symbolic leakage on all non-gate '.' cells
+      // Optional Corner Inequality Gadgets (>= n mines, uniquely solved at = n!)
+      const wantIneq = enableInequality ? (sat.sols.length === 2 ? (rng() < 0.75 ? 1 : 2) : (rng() < 0.65 ? 1 : 0)) : 0;
+      const ineqGadgets = placeCornerInequalityGadgets(H, W, g, gateSet, startCell, wantIneq, rng);
+
+      // Verify zero symbolic leakage on all non-gate '.' cells (for circuit wires)
       let leaked = false;
       for (let r = 0; r < H && !leaked; r++) {
         for (let c = 0; c < W && !leaked; c++) {
@@ -1144,7 +1553,7 @@
                 const nr = r + dr, nc = c + dc;
                 if (nr >= 0 && nr < H && nc >= 0 && nc < W) {
                   const x = g[nr][nc];
-                  if (typeof x === "object") coeffs[x.v] += x.s === 1 ? 1 : -1;
+                  if (typeof x === "object" && x.v !== undefined) coeffs[x.v] += x.s === 1 ? 1 : -1;
                 }
               }
             }
@@ -1156,14 +1565,14 @@
       }
       if (leaked) continue;
 
-      // Compute exact global mine count equation from compiled board
+      // Compute exact global mine count equation from compiled board (circuit + inequality walls)
       let totConst = 0;
       const totCoeffs = Array(numVars).fill(0);
       for (let r = 0; r < H; r++) {
         for (let c = 0; c < W; c++) {
           const x = g[r][c];
           if (x === "M") totConst++;
-          else if (typeof x === "object") {
+          else if (typeof x === "object" && x.v !== undefined) {
             if (x.s === 1) totCoeffs[x.v]++;
             else { totConst++; totCoeffs[x.v]--; }
           }
@@ -1177,14 +1586,21 @@
       });
       if (sat.sols.length === 2 && mineCounts[0] === mineCounts[1]) continue;
 
-      const sol = sat.chosenSol;
-      const targetMines = mineCounts[sat.solIdx];
-      const altLocalMines = sat.sols.length === 2 ? mineCounts[1 - sat.solIdx] : null;
+      // CRITICAL for Corner Inequalities: when ineqGadgets.length > 0 and 2 local SAT sols exist,
+      // ALWAYS select the minimum-mine SAT solution M_min so (M_min + n) is strictly smaller than
+      // both (M_min + n + 1) and (M_max + n) -> mathematically guaranteed unique global solution!
+      let solIdx = sat.solIdx;
+      if (ineqGadgets.length > 0 && sat.sols.length === 2) {
+        solIdx = mineCounts[0] < mineCounts[1] ? 0 : 1;
+      }
+      const sol = sat.sols[solIdx];
+      const ineqMinMines = ineqGadgets.reduce((acc, gd) => acc + gd.minMines, 0);
 
-      // Build concrete mine grid, numbers, and metadata
+      // Build concrete mine grid and metadata (before organic clutter)
       const mines = Array.from({ length: H }, () => Array(W).fill(0));
       const insulationMines = [];
       const wireMeta = {};
+      const ineqMeta = {};
       let wireCount = 0;
       let wireMines = 0;
       for (let r = 0; r < H; r++) {
@@ -1193,31 +1609,21 @@
           if (x === "M") {
             mines[r][c] = 1;
             insulationMines.push([r, c]);
-          } else if (typeof x === "object") {
+          } else if (typeof x === "object" && x.v !== undefined) {
             const isMine = sol[x.v] === x.s ? 1 : 0;
             mines[r][c] = isMine;
             wireMeta[`${r},${c}`] = { var: x.v, sign: x.s };
             wireCount++;
             if (isMine) wireMines++;
+          } else if (typeof x === "object" && x.ineq !== undefined) {
+            mines[r][c] = x.isMine;
+            ineqMeta[`${r},${c}`] = { id: x.ineq, idx: x.idx, isMine: x.isMine };
           }
         }
       }
 
-      const numbers = Array.from({ length: H }, (_, r) =>
-        Array.from({ length: W }, (_, c) => {
-          let sum = 0;
-          for (let dr = -1; dr <= 1; dr++) {
-            for (let dc = -1; dc <= 1; dc++) {
-              if (dr === 0 && dc === 0) continue;
-              const nr = r + dr, nc = c + dc;
-              if (nr >= 0 && nr < H && nc >= 0 && nc < W) sum += mines[nr][nc];
-            }
-          }
-          return sum;
-        })
-      );
-
-      // Verify compiled gate clues match the generated SAT clauses exactly (all 8 neighbors, incl. diagonal inputs!)
+      // First verify base circuit + corner inequalities without clutter
+      const baseNumbers = computeNumbers(H, W, mines);
       let gateOk = true;
       const gatesOut = [];
       for (let i = 0; i < 5; i++) {
@@ -1229,11 +1635,11 @@
             if (dr === 0 && dc === 0) continue;
             const nb = g[gr + dr][gc + dc];
             if (nb === "M") mNbs++;
-            else if (typeof nb === "object") compiledLits.push(nb);
+            else if (typeof nb === "object" && nb.v !== undefined) compiledLits.push(nb);
           }
         }
         const k = sat.ks[i];
-        if (numbers[gr][gc] !== mNbs + k || compiledLits.length !== sat.clauses[i].lits.length) {
+        if (baseNumbers[gr][gc] !== mNbs + k || compiledLits.length !== sat.clauses[i].lits.length) {
           gateOk = false;
           break;
         }
@@ -1246,17 +1652,41 @@
           c: gc,
           k,
           deg: compiledLits.length,
-          clue: numbers[gr][gc],
+          clue: baseNumbers[gr][gc],
           expr,
         });
       }
       if (!gateOk) continue;
 
-      // Verify 100% single-click local cascade from (0, 0)
-      const startCell = [0, 0];
-      const cascade = verifySingleClickCascade(H, W, g, numbers, mines, startCell);
-      if (!cascade.ok) continue;
+      let baseCascade;
+      try {
+        baseCascade = verifySingleClickCascade(H, W, g, baseNumbers, mines, startCell, false);
+      } catch (_err) {
+        continue;
+      }
+      if (!baseCascade.ok) continue;
 
+      // Sprinkle & verify solvable organic Minesweeper clutter in empty spaces!
+      let numbers = baseNumbers;
+      let cascade = baseCascade;
+      const clutterMines = [];
+      if (enableClutter) {
+        const clutterRes = addOrganicClutter(H, W, g, gateSet, startCell, mines, rng, 0.13 + rng() * 0.04);
+        if (!clutterRes.cascade.ok) continue;
+        numbers = clutterRes.numbers;
+        cascade = clutterRes.cascade;
+        for (let r = 0; r < H; r++) {
+          for (let c = 0; c < W; c++) {
+            if (g[r][c] === "C") clutterMines.push([r, c]);
+          }
+        }
+      }
+
+      const clutterCount = clutterMines.length;
+      const targetMines = mineCounts[solIdx] + ineqMinMines + clutterCount;
+      const altLocalMines =
+        sat.sols.length === 2 ? mineCounts[1 - solIdx] + ineqMinMines + clutterCount : null;
+      const ineqSafeCount = ineqGadgets.length * 2; // 2 safe + 1 mine per 1-or-2 gadget
       const maxGateDeg = Math.max(...gatesOut.map((gt) => gt.deg));
 
       return {
@@ -1277,9 +1707,14 @@
         pairwiseForced: sat.pairwiseForced,
         lookahead1Forced: sat.lookahead1Forced,
         insulationCount: insulationMines.length,
+        clutterCount,
         wireCount,
         wireMines,
         wireSafe: wireCount - wireMines,
+        ineqGadgets,
+        ineqMeta,
+        ineqMinMines,
+        ineqSafeCount,
         nonWireSafeCount: cascade.expectedSafe,
         firstClickOpened: cascade.firstClickOpened,
         dropCounts: sat.dropCounts,
@@ -1287,17 +1722,25 @@
         numbers,
         initialRevealed: Array.from({ length: H }, () => Array(W).fill(false)),
         insulationMines,
+        clutterMines,
         gates: gatesOut,
         wireMeta,
         satSolution: sat.activeVars.map((v) => sol[v]),
-        globalConstraint: { const: totConst, coeffs: totCoeffs, target: targetMines },
+        globalConstraint: {
+          const: totConst + clutterCount,
+          coeffs: totCoeffs,
+          target: targetMines,
+          ineqMinMines,
+        },
       };
+      }
     }
 
     throw new Error("Failed to compile a verified random SAT Minesweeper puzzle");
   }
 
   window.generateEvilPuzzle = generateEvilPuzzle;
+  window.getTargetBoardSize = getTargetBoardSize;
   window.generateRandomSAT = (seed, difficulty = "hard", gateMode = "4") => {
     const rng = mulberry32((seed || Date.now()) >>> 0);
     return gateMode === "5"
