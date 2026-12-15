@@ -1157,6 +1157,11 @@
       startTimerIfNeeded();
       pushHistory();
       revealCell(r, c);
+      if (Array.isArray(next.extraStartCells)) {
+        for (const [er, ec] of next.extraStartCells) {
+          revealCell(er, ec);
+        }
+      }
       checkWin();
       renderAll();
     }

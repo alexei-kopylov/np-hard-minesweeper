@@ -152,7 +152,7 @@
 
   // Compact asymmetric subsets of outer edges {4,5,6,7}
   const VALID_OUTER_SETS_NORMAL = [
-    [5, 6], [5, 7], [4, 5, 6], [4, 5, 7],
+    [5, 7],
   ];
   const VALID_OUTER_SETS_HARD = [
     [4, 5, 6], [4, 5, 7],
@@ -1414,8 +1414,8 @@
       diff === "evil"
         ? [[4, 5, 6, 7]]
         : diff === "normal"
-        ? [[5, 7], [4, 5, 7]]
-        : [[5, 7], [4, 5, 7], [4, 5, 6, 7]];
+        ? [[5, 7]]
+        : [[5, 7], [4, 5, 7]];
 
     for (let tries = 0; tries < 25000; tries++) {
       const activeOuter = pick(rng, outerPool);
@@ -2343,28 +2343,30 @@
         ? gateMode
         : "5";
     if (gm === "4") {
-      if (diff === "normal") return { rows: 25, cols: 32 };
-      if (diff === "hard") return { rows: 38, cols: 42 };
-      return { rows: 42, cols: 48 };
+      if (diff === "normal") return { rows: 23, cols: 30 };
+      if (diff === "hard") return { rows: 35, cols: 39 };
+      return { rows: 36, cols: 44 };
     }
     if (gm === "6") {
-      if (diff === "normal") return { rows: 40, cols: 46 };
-      return { rows: 46, cols: 50 };
+      if (diff === "normal") return { rows: 29, cols: 45 };
+      if (diff === "hard") return { rows: 34, cols: 45 };
+      return { rows: 41, cols: 45 };
     }
     if (gm === "weighted") {
-      if (diff === "evil") return { rows: 52, cols: 56 };
-      return { rows: 48, cols: 52 };
+      if (diff === "evil") return { rows: 37, cols: 49 };
+      return { rows: 37, cols: 45 };
     }
     if (gm === "crossover") {
-      return { rows: 54, cols: 60 };
+      return { rows: 52, cols: 58 };
     }
     if (gm === "mixed") {
-      if (diff === "evil") return { rows: 52, cols: 56 };
-      return { rows: 48, cols: 52 };
+      if (diff === "normal") return { rows: 26, cols: 36 };
+      if (diff === "hard") return { rows: 35, cols: 39 };
+      return { rows: 41, cols: 46 };
     }
-    if (diff === "normal") return { rows: 27, cols: 38 };
-    if (diff === "hard") return { rows: 32, cols: 40 };
-    return { rows: 45, cols: 48 };
+    if (diff === "normal") return { rows: 26, cols: 36 };
+    if (diff === "hard") return { rows: 30, cols: 35 };
+    return { rows: 38, cols: 46 };
   }
 
   // Computes which 0-cells of rawBoard yield a 100% deterministic single-click cascade.
@@ -2466,7 +2468,9 @@
     };
 
     const [cr, cc] = startCell;
-    const goodChoices = [];
+    const tier1 = []; // Single-click ok0 0-cell (opens 100% alone!)
+    const tier2 = []; // Interior 0-cell cavity (3x3 empty) + outer moat corner
+    const tier3 = []; // Any safe '.' cell (1x1 non-wire/non-wall) + outer moat corner
 
     for (const box of [t0, t1]) {
       const { boxH, boxW, occ, boxOk0 } = box;
@@ -2475,13 +2479,8 @@
       for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
         for (let offR = 2; offR <= targetH - boxH - 2; offR++) {
           for (let offC = 2; offC <= targetW - boxW - 2; offC++) {
-            // Fast check: if startCell is inside tight box, it MUST land on a proven ok0 cell!
             const cbr = cr - offR, cbc = cc - offC;
-            if (boxOk0 && cbr >= 0 && cbr < boxH && cbc >= 0 && cbc < boxW) {
-              const cor = fv ? boxH - 1 - cbr : cbr;
-              const coc = fh ? boxW - 1 - cbc : cbc;
-              if (!boxOk0[cor][coc]) continue;
-            }
+            const inBox = cbr >= 0 && cbr < boxH && cbc >= 0 && cbc < boxW;
             let clean3 = true;
             for (let dr = -1; dr <= 1 && clean3; dr++) {
               for (let dc = -1; dc <= 1 && clean3; dc++) {
@@ -2495,19 +2494,32 @@
                 }
               }
             }
-            if (clean3) goodChoices.push([box, fh, fv, offR, offC]);
+            if (clean3) {
+              const isOkSingle =
+                !inBox ||
+                !boxOk0 ||
+                !!boxOk0[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc];
+              if (isOkSingle) tier1.push([box, fh, fv, offR, offC, false]);
+              else tier2.push([box, fh, fv, offR, offC, true]);
+            } else if (tier1.length === 0 && tier2.length === 0) {
+              // Safe 1x1 non-wire/non-wall cell inside compact board
+              const isSafeCell =
+                !inBox || !occ[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc];
+              if (isSafeCell) tier3.push([box, fh, fv, offR, offC, true]);
+            }
           }
         }
       }
     }
 
-    for (let i = goodChoices.length - 1; i > 0; i--) {
+    const chosenPool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3;
+    for (let i = chosenPool.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
-      [goodChoices[i], goodChoices[j]] = [goodChoices[j], goodChoices[i]];
+      [chosenPool[i], chosenPool[j]] = [chosenPool[j], chosenPool[i]];
     }
-    const combined = goodChoices.slice(0, maxResults);
+    const combined = chosenPool.slice(0, maxResults);
 
-    return combined.map(([box, fh, fv, offR, offC]) => {
+    return combined.map(([box, fh, fv, offR, offC, needsOuterMoat]) => {
       const { boxH, boxW, boxG, boxGates } = box;
       const fg = Array.from({ length: targetH }, () => Array(targetW).fill("."));
       for (let br = 0; br < boxH; br++) {
@@ -2522,11 +2534,27 @@
         const bc = fh ? boxW - 1 - gc : gc;
         return [offR + br, offC + bc];
       });
+      // When startCell is deep inside a tight circuit ring, pair it with the farthest outer-moat corner
+      let extraStartCells = [];
+      if (needsOuterMoat) {
+        const corners = [
+          [0, 0],
+          [0, targetW - 1],
+          [targetH - 1, 0],
+          [targetH - 1, targetW - 1],
+        ];
+        corners.sort(
+          (a, b) =>
+            Math.abs(b[0] - cr) + Math.abs(b[1] - cc) - (Math.abs(a[0] - cr) + Math.abs(a[1] - cc))
+        );
+        extraStartCells = [corners[0]];
+      }
       return {
         H: targetH,
         W: targetW,
         g: fg,
         gateCoords: fGates,
+        extraStartCells,
         evalDerived: raw.evalDerived,
         xorGateMeta: raw.xorGateMeta,
       };
@@ -2538,8 +2566,9 @@
   // shielded by 3 auto-flagged walls. Valid mine counts are {1, 2} (unique at 1: a=0, b=1, c=0).
   // Combined with the main SAT global mine budget (M_min + n), main imposes <= n while
   // corners impose >= n, pinching both simultaneously to a unique solution!
-  function placeCornerInequalityGadgets(H, W, g, gateSet, startCell, wantCount, rng) {
+  function placeCornerInequalityGadgets(H, W, g, gateSet, startCells, wantCount, rng) {
     if (wantCount <= 0) return [];
+    const sList = Array.isArray(startCells[0]) ? startCells : [startCells];
     const cornerSpecs = [];
     // 4 corners x 2 orientations (horizontal 2x4 along edge, vertical 4x2 along edge)
     const corners = [
@@ -2576,7 +2605,7 @@
           const [r, c] = mapPt(lr, lc);
           if (r < 0 || r >= H || c < 0 || c >= W) { clear = false; break; }
           if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) { clear = false; break; }
-          if (Math.abs(r - startCell[0]) <= 1 && Math.abs(c - startCell[1]) <= 1) {
+          if (sList.some(([sr, sc]) => Math.abs(r - sr) <= 1 && Math.abs(c - sc) <= 1)) {
             clear = false;
             break;
           }
@@ -2656,11 +2685,14 @@
         }
       }
     }
-    // Keep 3x3 around startCell mine-free so first click always opens a 0-flood
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
-        const nr = startCell[0] + dr, nc = startCell[1] + dc;
-        if (nr >= 0 && nr < H && nc >= 0 && nc < W) prot[nr][nc] = true;
+    // Keep 3x3 around all start cells mine-free so initial click(s) always open cleanly
+    const sList = Array.isArray(startCell[0]) ? startCell : [startCell];
+    for (const [sr, sc] of sList) {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const nr = sr + dr, nc = sc + dc;
+          if (nr >= 0 && nr < H && nc >= 0 && nc < W) prot[nr][nc] = true;
+        }
       }
     }
 
@@ -2771,7 +2803,8 @@
       }
     }
 
-    openCell(startCell[0], startCell[1]);
+    const sList = Array.isArray(startCell[0]) ? startCell : [startCell];
+    for (const [sr, sc] of sList) openCell(sr, sc);
     const firstClickOpened = openedCount;
 
     let changed = true;
@@ -2931,11 +2964,12 @@
 
       let chosenMode = gMode;
       if (gMode === "mixed") {
-        chosenMode = pick(rng, ["4", "5", "6", "weighted"]);
+        chosenMode =
+          diff === "evil" ? pick(rng, ["4", "5", "6"]) : pick(rng, ["4", "5"]);
       }
       // On 4-var Hard, mix Chorded Parallel-Wire (#5, 100% bidirectional!) with compact asymmetric 4-var!
       const useChord = chosenMode === "4" && diff === "hard" && rng() < 0.5;
-      const chordAllowFlip = !isInteriorClick || tH >= 38;
+      const chordAllowFlip = true;
 
       // Stage 1: Generate a random SAT problem at the requested difficulty & topology
       let sat;
@@ -2947,14 +2981,14 @@
       else sat = generateRandomSAT(rng, diff);
       const numVars = sat.numVars || 8;
 
-      // Stage 2: Compile the SAT problem into a compact asymmetric single-click Minesweeper board
+      // Stage 2: Compile the SAT problem into a compact asymmetric Minesweeper board (no unnecessary bloat!)
       let rawBoard;
-      if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, !!isInteriorClick && sat.activeOuter.length === 4);
+      if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, false);
       else if (chosenMode === "weighted") rawBoard = buildWeightedBoardFromSAT(sat, rng, false);
       else if (chosenMode === "crossover") rawBoard = buildCrossoverK5BoardFromSAT(sat, rng);
-      else if (chosenMode === "5") rawBoard = build5VarBoardFromSAT(sat, rng, !!isInteriorClick);
+      else if (chosenMode === "5") rawBoard = build5VarBoardFromSAT(sat, rng, false);
       else if (useChord) rawBoard = buildChordParallelBoardFromSAT(sat, rng);
-      else rawBoard = buildBoardFromSAT(sat, rng, !!isInteriorClick);
+      else rawBoard = buildBoardFromSAT(sat, rng, false);
 
       let candidates;
       let startCell;
@@ -2973,11 +3007,13 @@
 
       for (const board of candidates) {
       const { H, W, g, gateCoords } = board;
+      const extraStartCells = Array.isArray(board.extraStartCells) ? board.extraStartCells : [];
+      const allStartCells = [startCell, ...extraStartCells];
       const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
 
       // Optional Corner Inequality Gadgets (>= n mines, uniquely solved at = n!)
       const wantIneq = enableInequality ? (sat.sols.length === 2 ? (rng() < 0.75 ? 1 : 2) : (rng() < 0.65 ? 1 : 0)) : 0;
-      const ineqGadgets = placeCornerInequalityGadgets(H, W, g, gateSet, startCell, wantIneq, rng);
+      const ineqGadgets = placeCornerInequalityGadgets(H, W, g, gateSet, allStartCells, wantIneq, rng);
 
       // Verify zero symbolic leakage on all non-gate '.' cells (for circuit wires)
       let leaked = false;
@@ -3150,7 +3186,7 @@
 
       let baseCascade;
       try {
-        baseCascade = verifySingleClickCascade(H, W, g, baseNumbers, mines, startCell, false);
+        baseCascade = verifySingleClickCascade(H, W, g, baseNumbers, mines, allStartCells, false);
       } catch (_err) {
         continue;
       }
@@ -3161,7 +3197,7 @@
       let cascade = baseCascade;
       const clutterMines = [];
       if (enableClutter) {
-        const clutterRes = addOrganicClutter(H, W, g, gateSet, startCell, mines, rng, 0.13 + rng() * 0.04);
+        const clutterRes = addOrganicClutter(H, W, g, gateSet, allStartCells, mines, rng, 0.13 + rng() * 0.04);
         if (!clutterRes.cascade.ok) continue;
         numbers = clutterRes.numbers;
         cascade = clutterRes.cascade;
@@ -3189,6 +3225,7 @@
         rows: H,
         cols: W,
         startCell,
+        extraStartCells,
         totalMines: targetMines,
         altLocalMines,
         localSolutionsCount: sat.sols.length,
