@@ -1404,9 +1404,8 @@
 
   // =========================================================================
   // MILESTONE 3 CIRCUITS:
-  //   #4: 6-variable single-cell gate (dual 10x13 SE + NE diagonals into C0)
+  //   #4: 6-variable single-cell gate (dual 10x13 SE + NW diagonals into C0)
   //   #6: Weighted / repeated-variable 2*x5 gate (double-entry mirror fork at C1)
-  //   #7: Non-planar K5 crossover circuit (horizontal 3-XOR U-loop crossover)
   // =========================================================================
   function generateRandomSAT6Var(rng, difficulty = "hard") {
     const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
@@ -2004,315 +2003,8 @@
     return { H, W, g, gateCoords };
   }
 
-  function generateRandomSATCrossover(rng, difficulty = "hard") {
-    const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
-    const activeVars = [0, 1, 2, 3, 4, 5, 6];
-    const nVars = activeVars.length;
-
-    for (let tries = 0; tries < 25000; tries++) {
-      const sInit = Array.from({ length: 7 }, () => (rng() < 0.5 ? 1 : 0));
-      // Non-planar K5 circuit: x4 (C4--C2, flip4=1) CROSSES x5 (C1--C3, flip5=0) via 3-XOR crossover!
-      const c0Lits = [0, 1, 2, 3].map((v) => ({ v, s: sInit[v] }));
-      const c1Lits = [{ v: 0, s: sInit[0] ^ 1 }, { v: 1, s: sInit[1] ^ 1 }, { v: 5, s: sInit[5] }];
-      const c2Lits = [
-        { v: 1, s: sInit[1] ^ 1 },
-        { v: 2, s: sInit[2] ^ 1 },
-        { v: 4, s: sInit[4] ^ 1 },
-        { v: 6, s: sInit[6] },
-      ];
-      const c3Lits = [
-        { v: 2, s: sInit[2] ^ 1 },
-        { v: 3, s: sInit[3] ^ 1 },
-        { v: 5, s: sInit[5] },
-        { v: 6, s: sInit[6] },
-      ];
-      const c4Lits = [{ v: 3, s: sInit[3] ^ 1 }, { v: 0, s: sInit[0] ^ 1 }, { v: 4, s: sInit[4] }];
-
-      const gateLits = [c0Lits, c1Lits, c2Lits, c3Lits, c4Lits];
-      const ks = gateLits.map((lits) =>
-        lits.length === 4 ? pick(rng, [1, 2, 2, 3]) : pick(rng, [1, 2])
-      );
-      const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
-
-      const sols = [];
-      const totalMasks = 1 << nVars;
-      for (let mask = 0; mask < totalMasks; mask++) {
-        let ok = true;
-        for (let ci = 0; ci < 5; ci++) {
-          const { k, lits } = clauses[ci];
-          let sum = 0;
-          for (let j = 0; j < lits.length; j++) {
-            if (((mask >> lits[j].v) & 1) === lits[j].s) sum++;
-          }
-          if (sum !== k) { ok = false; break; }
-        }
-        if (ok) {
-          const a = {};
-          for (let i = 0; i < nVars; i++) a[i] = (mask >> i) & 1;
-          sols.push(a);
-          if (sols.length > 2) break;
-        }
-      }
-      if (diff === "evil" && sols.length !== 2) continue;
-      if (sols.length !== 1 && sols.length !== 2) continue;
-
-      const dropCounts = [];
-      let nonRedundant = 0;
-      for (let drop = 0; drop < 5; drop++) {
-        let cnt = 0;
-        for (let mask = 0; mask < totalMasks; mask++) {
-          let ok = true;
-          for (let ci = 0; ci < 5; ci++) {
-            if (ci === drop) continue;
-            const { k, lits } = clauses[ci];
-            let sum = 0;
-            for (let j = 0; j < lits.length; j++) {
-              if (((mask >> lits[j].v) & 1) === lits[j].s) sum++;
-            }
-            if (sum !== k) { ok = false; break; }
-          }
-          if (ok) { cnt++; if (cnt > sols.length) break; }
-        }
-        if (cnt > sols.length) nonRedundant++;
-        dropCounts.push(cnt);
-      }
-      if (nonRedundant < 2) continue;
-
-      const pairwiseForced = countPairwiseForced(clauses);
-      if ((diff === "hard" || diff === "evil") && pairwiseForced > 0) continue;
-
-      const cnf = [];
-      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
-      let lookahead1Forced = 0;
-      for (const v of activeVars) {
-        if (runUnitProp(cnf, new Map([[v, 0]])) === null || runUnitProp(cnf, new Map([[v, 1]])) === null) {
-          lookahead1Forced++;
-        }
-      }
-      if (diff === "evil" && lookahead1Forced > 3) continue;
-
-      const solIdx = sols.length === 2 && rng() < 0.5 ? 1 : 0;
-      return {
-        circuitKind: "crossover-k5",
-        numVars: 11,
-        difficulty: diff,
-        activeOuter: [4, 5, 6],
-        activeVars,
-        sInit,
-        oFlip: { 4: 1, 5: 0, 6: 0 },
-        ks,
-        clauses,
-        sols,
-        solIdx,
-        chosenSol: sols[solIdx],
-        dropCounts,
-        pairwiseForced,
-        lookahead1Forced,
-      };
-    }
-    throw new Error(`Failed to sample a ${diff} K5 crossover SAT formula`);
-  }
-
-  function buildCrossoverK5BoardFromSAT(sat, rng) {
-    const { sInit } = sat;
-    const dyN = 7, dyS = 7, dxW = 10, dxE = 10;
-    const H = 60, W = 74;
-    const g = Array.from({ length: H }, () => Array(W).fill("."));
-    function put(r, c, val) {
-      if (r < 0 || r >= H || c < 0 || c >= W) throw new Error(`K5 OOB (${r},${c})`);
-      if (g[r][c] !== ".") {
-        const cur = g[r][c];
-        const same =
-          cur === val ||
-          (typeof cur === "object" && typeof val === "object" && cur.v === val.v && cur.s === val.s);
-        if (!same) throw new Error(`K5 collision at (${r},${c})`);
-      }
-      g[r][c] = val;
-    }
-    function placeWire(r, c, dr, dc, blocks, v, s) {
-      const pr = -dc, pc = dr;
-      let er = r, ec = c, es = s;
-      for (let bi = 0; bi < blocks.length; bi++) {
-        if (bi > 0) { r += dr; c += dc; s = 1 - s; }
-        const b = blocks[bi];
-        if (b === "P") {
-          put(r, c, { v, s }); r += dr; c += dc; s = 1 - s;
-          put(r, c, { v, s }); er = r; ec = c; es = s; r += dr; c += dc;
-        } else if (b === "S") {
-          put(r, c, { v, s }); put(r + pr, c + pc, "M"); put(r - pr, c - pc, "M");
-          er = r; ec = c; es = s; r += dr; c += dc;
-        }
-      }
-      return [er, ec, es];
-    }
-    function placeTurn(tr, tc, inDr, inDc, outDr, outDc) {
-      put(tr + inDr, tc + inDc, "M");
-      put(tr - outDr, tc - outDc, "M");
-    }
-    function placeSplitter(sr, sc, stemDr, stemDc) {
-      const pr = -stemDc, pc = stemDr;
-      put(sr + stemDr, sc + stemDc, "M");
-      put(sr, sc, "M");
-      put(sr + pr, sc + pc, "M");
-      put(sr - pr, sc - pc, "M");
-      put(sr - stemDr + pr, sc - stemDc + pc, "M");
-      put(sr - stemDr - pr, sc - stemDc - pc, "M");
-    }
-    function placeULoop(gr, gc, ldr, ldc, v, s) {
-      const pr = -ldc, pc = ldr;
-      put(gr + ldr, gc + ldc, "M");
-      for (const sign of [-1, 1]) {
-        placeWire(gr + ldr + sign * pr, gc + ldc + sign * pc, ldr, ldc, "PP", v, s);
-        placeTurn(gr + 6 * ldr + sign * pr, gc + 6 * ldc + sign * pc, ldr, ldc, -sign * pr, -sign * pc);
-      }
-      put(gr + 6 * ldr, gc + 6 * ldc, { v, s });
-      put(gr + 5 * ldr, gc + 5 * ldc, "M");
-      put(gr + 7 * ldr, gc + 7 * ldc, "M");
-    }
-
-    const r0 = 39, c0 = 31;
-    const rTop = r0 - dyN, rBot = r0 + dyS, cLeft = c0 - dxW, cRight = c0 + dxE;
-    const rSXY = rTop - 7, rG = rSXY - 8, rGside = rSXY - 9;
-    const cG3 = c0 - 16, cG2 = c0 + 16;
-    const gateCoords = [
-      [r0, c0], [rTop, cRight], [rBot, cRight], [rBot, cLeft], [rTop, cLeft],
-      [rG, c0], [rGside, cG2], [rGside, cG3],
-    ];
-
-    for (const [gr, gc, [ur, uc]] of [
-      [r0, c0, [-1, -1]], [rTop, cRight, [1, -1]], [rBot, cRight, [-1, -1]],
-      [rBot, cLeft, [-1, 1]], [rTop, cLeft, [1, 1]],
-    ]) {
-      for (const dr of [-1, 1]) for (const dc of [-1, 1]) {
-        if (dr !== ur || dc !== uc) put(gr + dr, gc + dc, "M");
-      }
-    }
-    put(rTop, cRight + 1, "M");
-    put(rTop, cLeft - 1, "M");
-
-    for (let dirIdx = 0; dirIdx < 4; dirIdx++) {
-      const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][dirIdx];
-      const ldr = -dc, ldc = dr, rdr = dc, rdc = -dr;
-      const d = [dyN, dxE, dyS, dxW][dirIdx];
-      const lSpan = [dxW, dyN, dxE, dyS][dirIdx];
-      const rSpan = [dxE, dyS, dxW, dyN][dirIdx];
-      const sr = r0 + d * dr, sc = c0 + d * dc;
-      placeSplitter(sr, sc, -dr, -dc);
-      placeWire(r0 + dr, c0 + dc, dr, dc, "P".repeat((d - 1) / 3), dirIdx, sInit[dirIdx]);
-      placeWire(sr + 2 * ldr, sc + 2 * ldc, ldr, ldc, "P".repeat((lSpan - 1) / 3), dirIdx, sInit[dirIdx]);
-      placeWire(sr + 2 * rdr, sc + 2 * rdc, rdr, rdc, "P".repeat((rSpan - 1) / 3), dirIdx, sInit[dirIdx]);
-    }
-
-    // South outer wire x6 (C2 -- C3, offset=5)
-    {
-      const s6 = sInit[6], span6 = cRight - cLeft - 1;
-      put(rBot + 1, cRight, { v: 6, s: s6 });
-      put(rBot + 3, cRight, { v: 6, s: 1 - s6 });
-      put(rBot + 4, cRight, { v: 6, s: s6 });
-      placeTurn(rBot + 5, cRight, 1, 0, 0, -1);
-      placeTurn(rBot + 5, cLeft, 0, -1, -1, 0);
-      const [, , sm] = placeWire(rBot + 5, cRight - 1, 0, -1, pick(rng, blocks1Mod3(span6)), 6, 1 - s6);
-      const s2 = 1 - sm;
-      put(rBot + 4, cLeft, { v: 6, s: s2 });
-      put(rBot + 3, cLeft, { v: 6, s: 1 - s2 });
-      put(rBot + 1, cLeft, { v: 6, s: s2 });
-    }
-
-    // Horizontal 3-XOR planar crossover [G3 -- G1 -- G2]
-    put(rG - 1, c0 + 1, "M"); placeULoop(rG, c0, 1, 0, 8, 0);
-    put(rGside + 1, cG3 - 1, "M"); placeULoop(rGside, cG3, -1, 0, 10, 0);
-    put(rGside + 1, cG2 + 1, "M"); placeULoop(rGside, cG2, -1, 0, 9, 0);
-
-    const sX = sInit[4];
-    placeSplitter(rSXY, cLeft, 1, 0);
-    const [, , esSX] = placeWire(rTop - 1, cLeft, -1, 0, "PP", 4, sX);
-    let [, , curS] = placeWire(rSXY, cLeft + 2, 0, 1, "P", 4, 1 - esSX);
-    placeTurn(rSXY, c0 - 6, 0, 1, -1, 0);
-    [, , curS] = placeWire(rSXY - 1, c0 - 6, -1, 0, "PSP", 4, 1 - curS);
-    placeTurn(rG, c0 - 6, -1, 0, 0, 1);
-    const [, , sG1_x] = placeWire(rG, c0 - 5, 0, 1, "PP", 4, 1 - curS);
-    [, , curS] = placeWire(rSXY, cLeft - 2, 0, -1, "PS", 4, 1 - esSX);
-    placeTurn(rSXY, cG3, 0, -1, -1, 0);
-    const [, , sG3_x] = placeWire(rSXY - 1, cG3, -1, 0, "PPP", 4, 1 - curS);
-
-    const sY = sInit[5];
-    placeSplitter(rSXY, cRight, 1, 0);
-    const [, , esSY] = placeWire(rTop - 1, cRight, -1, 0, "PP", 5, sY);
-    [, , curS] = placeWire(rSXY, cRight - 2, 0, -1, "P", 5, 1 - esSY);
-    placeTurn(rSXY, c0 + 6, 0, -1, -1, 0);
-    [, , curS] = placeWire(rSXY - 1, c0 + 6, -1, 0, "PSP", 5, 1 - curS);
-    placeTurn(rG, c0 + 6, -1, 0, 0, -1);
-    const [, , sG1_y] = placeWire(rG, c0 + 5, 0, -1, "PP", 5, 1 - curS);
-    [, , curS] = placeWire(rSXY, cRight + 2, 0, 1, "PS", 5, 1 - esSY);
-    placeTurn(rSXY, cG2, 0, 1, -1, 0);
-    const [, , sG2_y] = placeWire(rSXY - 1, cG2, -1, 0, "PPP", 5, 1 - curS);
-
-    const rSA = rG - 10;
-    placeSplitter(rSA, c0, 1, 0);
-    const [, , esSA] = placeWire(rG - 1, c0, -1, 0, "PPP", 7, 0);
-    [, , curS] = placeWire(rSA, c0 - 2, 0, -1, "PPP", 7, 1 - esSA);
-    placeTurn(rSA, c0 - 10, 0, -1, 1, 0);
-    [, , curS] = placeWire(rSA + 1, c0 - 10, 1, 0, "PPP", 7, 1 - curS);
-    placeTurn(rGside, c0 - 10, 1, 0, 0, -1);
-    const [, , sG3_a] = placeWire(rGside, c0 - 11, 0, -1, "PP", 7, 1 - curS);
-    [, , curS] = placeWire(rSA, c0 + 2, 0, 1, "PPP", 7, 1 - esSA);
-    placeTurn(rSA, c0 + 10, 0, 1, 1, 0);
-    [, , curS] = placeWire(rSA + 1, c0 + 10, 1, 0, "PPP", 7, 1 - curS);
-    placeTurn(rGside, c0 + 10, 1, 0, 0, 1);
-    const [, , sG2_a] = placeWire(rGside, c0 + 11, 0, 1, "PP", 7, 1 - curS);
-
-    const sG3_out = sG3_x ^ sG1_x ^ sG1_y ^ sG3_a;
-    const sG2_out = sG2_y ^ sG1_y ^ sG1_x ^ sG2_a;
-
-    // West output G3(W) -> C3(W) (x5, flip5 = 0; vSpan=29 -> 10 P = "PPPPPPPPPP", hSpanW=11 -> "PPPP")
-    const cOutW = cG3 - 6;
-    [, , curS] = placeWire(rGside, cG3 - 1, 0, -1, "PP", 5, sG3_out);
-    placeTurn(rGside, cOutW, 0, -1, 1, 0);
-    [, , curS] = placeWire(rGside + 1, cOutW, 1, 0, "PPPPPPPPPP", 5, 1 - curS);
-    placeTurn(rBot, cOutW, 1, 0, 0, 1);
-    placeWire(rBot, cOutW + 1, 0, 1, "PPPP", 5, 1 - curS);
-
-    // East output G2(E) -> C2(E) (x4, "PP" + 2*(S,P) staircase -> flip4 = 1, 100% openable!)
-    let er, ec;
-    [er, ec, curS] = placeWire(rGside, cG2 + 1, 0, 1, "PP", 4, sG2_out);
-    let curR = rGside, curC = ec + 1;
-    placeTurn(curR, curC, 0, 1, 1, 0);
-    for (let step = 0; step < 2; step++) {
-      [er, ec, curS] = placeWire(curR + 1, curC, 1, 0, "S", 4, 1 - curS);
-      curR = er + 1; placeTurn(curR, curC, 1, 0, 0, 1);
-      [er, ec, curS] = placeWire(curR, curC + 1, 0, 1, "P", 4, 1 - curS);
-      curC = ec + 1; placeTurn(curR, curC, 0, 1, 1, 0);
-    }
-    const remV = rBot - curR - 1; // 25 === 1 mod 3
-    const rvOpts = blocks1Mod3(remV);
-    const rvMid = rvOpts[Math.floor(rvOpts.length / 2)];
-    [er, ec, curS] = placeWire(curR + 1, curC, 1, 0, rvMid, 4, 1 - curS);
-    placeTurn(rBot, curC, 1, 0, 0, -1);
-    // hSpanE = 17 === 2 mod 3 -> exact 17-cell pure-P "PPPPPP"
-    placeWire(rBot, curC - 1, 0, -1, "PPPPPP", 4, 1 - curS);
-
-    function evalDerived(sol) {
-      const full = { ...sol };
-      const u1 = full[4] === sG1_x ? 1 : 0;
-      const v1 = full[5] === sG1_y ? 1 : 0;
-      full[7] = u1 ^ v1;
-      full[8] = u1 & v1;
-      full[9] = ((full[5] === sG2_y ? 1 : 0) + (full[7] === sG2_a ? 1 : 0) + (full[4] === sG2_out ? 1 : 0) - 1) / 2;
-      full[10] = ((full[4] === sG3_x ? 1 : 0) + (full[7] === sG3_a ? 1 : 0) + (full[5] === sG3_out ? 1 : 0) - 1) / 2;
-      return full;
-    }
-
-    const xorGateMeta = [
-      { name: "X1 (XOR)", role: "a = x4 ⊕ x5" },
-      { name: "X2 (XOR)", role: "x4_out = a ⊕ x5" },
-      { name: "X3 (XOR)", role: "x5_out = a ⊕ x4" },
-    ];
-
-    return { H, W, g, gateCoords, evalDerived, xorGateMeta };
-  }
-
   function orientBoard(raw, flipH, flipV) {
-    let { H, W, g, gateCoords, evalDerived, xorGateMeta } = raw;
+    let { H, W, g, gateCoords } = raw;
     // Transpose tall boards so every generated board is landscape (rows <= cols)
     if (H > W) {
       const ng = Array.from({ length: W }, (_, r) =>
@@ -2329,7 +2021,7 @@
       for (let c = 0; c < W; c++) fg[mapR(r)][mapC(c)] = g[r][c];
     }
     const fGates = gateCoords.map(([gr, gc]) => [mapR(gr), mapC(gc)]);
-    return { H, W, g: fg, gateCoords: fGates, evalDerived, xorGateMeta };
+    return { H, W, g: fg, gateCoords: fGates };
   }
 
   function getTargetBoardSize(difficulty = "hard", gateMode = "5") {
@@ -2338,7 +2030,6 @@
       gateMode === "4" ||
       gateMode === "6" ||
       gateMode === "weighted" ||
-      gateMode === "crossover" ||
       gateMode === "mixed"
         ? gateMode
         : "5";
@@ -2356,9 +2047,6 @@
       if (diff === "evil") return { rows: 37, cols: 49 };
       return { rows: 37, cols: 45 };
     }
-    if (gm === "crossover") {
-      return { rows: 52, cols: 58 };
-    }
     if (gm === "mixed") {
       if (diff === "normal") return { rows: 26, cols: 36 };
       if (diff === "hard") return { rows: 35, cols: 39 };
@@ -2372,13 +2060,12 @@
   // Computes which 0-cells of rawBoard yield a 100% deterministic single-click cascade.
   // Tests only 1 representative cell per 0-cell connected component (~1ms total!).
   function computeOkZeroMask(raw, sol) {
-    const { H, W, g, evalDerived } = raw;
-    const fullSol = evalDerived ? evalDerived(sol) : sol;
+    const { H, W, g } = raw;
     const mines = Array.from({ length: H }, (_, r) =>
       Array.from({ length: W }, (_, c) => {
         const x = g[r][c];
         if (x === "M") return 1;
-        if (typeof x === "object" && x.v !== undefined) return fullSol[x.v] === x.s ? 1 : 0;
+        if (typeof x === "object" && x.v !== undefined) return sol[x.v] === x.s ? 1 : 0;
         return 0;
       })
     );
@@ -2555,8 +2242,6 @@
         g: fg,
         gateCoords: fGates,
         extraStartCells,
-        evalDerived: raw.evalDerived,
-        xorGateMeta: raw.xorGateMeta,
       };
     });
   }
@@ -2937,13 +2622,13 @@
       seedArg = undefined;
       if (
         typeof difficulty === "string" &&
-        ["4", "5", "6", "weighted", "crossover", "mixed"].includes(difficulty)
+        ["4", "5", "6", "weighted", "mixed"].includes(difficulty)
       ) {
         gMode = difficulty;
       }
     }
     diff = diff === "normal" || diff === "evil" ? diff : "hard";
-    gMode = ["4", "5", "6", "weighted", "crossover", "mixed"].includes(gMode) ? gMode : "4";
+    gMode = ["4", "5", "6", "weighted", "mixed"].includes(gMode) ? gMode : "4";
 
     const seed =
       typeof seedArg === "number" && Number.isFinite(seedArg)
@@ -2975,7 +2660,6 @@
       let sat;
       if (chosenMode === "6") sat = generateRandomSAT6Var(rng, diff);
       else if (chosenMode === "weighted") sat = generateRandomSATWeighted(rng, diff);
-      else if (chosenMode === "crossover") sat = generateRandomSATCrossover(rng, diff);
       else if (chosenMode === "5") sat = generateRandomSAT5Var(rng, diff);
       else if (useChord) sat = generateRandomSATChord(rng, diff, chordAllowFlip);
       else sat = generateRandomSAT(rng, diff);
@@ -2985,7 +2669,6 @@
       let rawBoard;
       if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, false);
       else if (chosenMode === "weighted") rawBoard = buildWeightedBoardFromSAT(sat, rng, false);
-      else if (chosenMode === "crossover") rawBoard = buildCrossoverK5BoardFromSAT(sat, rng);
       else if (chosenMode === "5") rawBoard = build5VarBoardFromSAT(sat, rng, false);
       else if (useChord) rawBoard = buildChordParallelBoardFromSAT(sat, rng);
       else rawBoard = buildBoardFromSAT(sat, rng, false);
@@ -3054,9 +2737,8 @@
       }
 
       const mineCounts = sat.sols.map((a) => {
-        const full = board.evalDerived ? board.evalDerived(a) : a;
         let m = totConst;
-        for (let v = 0; v < numVars; v++) m += totCoeffs[v] * (full[v] || 0);
+        for (let v = 0; v < numVars; v++) m += totCoeffs[v] * (a[v] || 0);
         return m;
       });
       if (sat.sols.length === 2 && mineCounts[0] === mineCounts[1]) continue;
@@ -3069,7 +2751,6 @@
         solIdx = mineCounts[0] < mineCounts[1] ? 0 : 1;
       }
       const sol = sat.sols[solIdx];
-      const fullSol = board.evalDerived ? board.evalDerived(sol) : sol;
       const ineqMinMines = ineqGadgets.reduce((acc, gd) => acc + gd.minMines, 0);
 
       // Build concrete mine grid and metadata (before organic clutter)
@@ -3086,7 +2767,7 @@
             mines[r][c] = 1;
             insulationMines.push([r, c]);
           } else if (typeof x === "object" && x.v !== undefined) {
-            const isMine = fullSol[x.v] === x.s ? 1 : 0;
+            const isMine = sol[x.v] === x.s ? 1 : 0;
             mines[r][c] = isMine;
             wireMeta[`${r},${c}`] = { var: x.v, sign: x.s };
             wireCount++;
@@ -3154,33 +2835,6 @@
           clue: baseNumbers[gr][gc],
           expr,
         });
-      }
-      // Verify any crossover XOR gates (G1, G2, G3 -> exact u + v + ~s + 2·~c = 3)
-      const xorGatesOut = [];
-      if (gateOk && gateCoords.length > 5) {
-        const metaArr = board.xorGateMeta || [];
-        for (let xi = 5; xi < gateCoords.length; xi++) {
-          const [gr, gc] = gateCoords[xi];
-          let mNbs = 0;
-          for (let dr = -1; dr <= 1; dr++) {
-            for (let dc = -1; dc <= 1; dc++) {
-              if (dr === 0 && dc === 0) continue;
-              if (g[gr + dr][gc + dc] === "M") mNbs++;
-            }
-          }
-          if (baseNumbers[gr][gc] !== mNbs + 3) {
-            gateOk = false;
-            break;
-          }
-          const m = metaArr[xi - 5] || { name: `X${xi - 4}`, role: "XOR" };
-          xorGatesOut.push({
-            name: m.name,
-            r: gr,
-            c: gc,
-            clue: baseNumbers[gr][gc],
-            expr: `${m.role} (u + v + ¬s + 2·¬c = 3)`,
-          });
-        }
       }
       if (!gateOk) continue;
 
@@ -3251,7 +2905,6 @@
         insulationMines,
         clutterMines,
         gates: gatesOut,
-        xorGates: xorGatesOut,
         wireMeta,
         satSolution: sat.activeVars.map((v) => sol[v]),
         globalConstraint: {

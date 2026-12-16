@@ -62,12 +62,11 @@
           <option value="hard" selected>Hard</option>
           <option value="evil">Evil</option>
         </select>
-        <select id="gate-mode-select" class="select-ctrl" aria-label="Circuit topology" title="Gate circuit topology: 4-var Gates, 5-var Gates (diagonal x8), 6-var Gates (dual diagonals x8+x9), Weighted (2x repeated variable gate), Crossover (non-planar K5 3-XOR wire crossing), or Mixed">
+        <select id="gate-mode-select" class="select-ctrl" aria-label="Circuit topology" title="Gate circuit topology: 4-var Gates, 5-var Gates (diagonal x8), 6-var Gates (dual diagonals x8+x9), Weighted (2x repeated variable gate), or Mixed">
           <option value="4">4-var Gates</option>
           <option value="5" selected>5-var Gates</option>
           <option value="6">6-var Gates</option>
           <option value="weighted">Weighted (2x)</option>
-          <option value="crossover">Crossover (K5)</option>
           <option value="mixed">Mixed (4–6)</option>
         </select>
         <button id="btn-new-puzzle" class="btn btn-new" title="Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board">
