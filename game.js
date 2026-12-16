@@ -407,19 +407,31 @@
       P.maxGateDeg != null
         ? P.maxGateDeg
         : Math.max(...P.gates.map((g) => (g.deg != null ? g.deg : 4)));
+    const wirePitches = Array.isArray(P.wirePitches) ? P.wirePitches : [];
+    const pitchLabel =
+      wirePitches.length === 2
+        ? "pitch-1 & 2 wires"
+        : wirePitches.length === 1
+        ? wirePitches[0] === 1
+          ? "touching pitch-1 wires"
+          : "pitch-2 wires"
+        : "";
     const kindTag =
       P.circuitKind === "weighted-2x"
         ? " · weighted 2x gate"
-        : P.circuitKind === "chord-parallel"
-        ? " · parallel wires"
+        : P.circuitKind && P.circuitKind.includes("chord")
+        ? maxGateDeg >= 5
+          ? ` · ${maxGateDeg}-var chord`
+          : " · parallel chord"
         : maxGateDeg >= 5
         ? ` · ${maxGateDeg}-var gates`
         : "";
+    const pitchTag = pitchLabel ? ` · ${pitchLabel}` : "";
     const ineqTag = ineqList.length > 0 ? ` · ≥${P.ineqMinMines} corner ineq` : "";
     const satModeLabel = localSols === 1 ? "Pure SAT" : "SAT + global mine count";
     if (subtitleEl && START_CELL) {
       const seedTag = P.seed != null ? `Seed #${P.seed} · ` : "";
-      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} · ${activeVars.length}-var ${satModeLabel}${kindTag}${ineqTag}`;
+      subtitleEl.textContent = `${diffLabel} · ${seedTag}${ROWS}×${COLS} · ${activeVars.length}-var ${satModeLabel}${kindTag}${pitchTag}${ineqTag}`;
     }
     if (factsSeedEl) {
       factsSeedEl.textContent = P.seed != null ? `Seed #${P.seed}` : "#1 (default)";
@@ -430,8 +442,9 @@
         P.circuitKind === "weighted-2x"
           ? "weighted 2·x5"
           : `max ${maxGateDeg}-var`;
+      const pt = pitchLabel ? ` · ${pitchLabel}` : "";
       const iq = ineqList.length > 0 ? ` + ≥${P.ineqMinMines} ineq` : "";
-      factsSatEl.textContent = `${activeVars.length} vars · ${extraKind} · ${tag}${iq}`;
+      factsSatEl.textContent = `${activeVars.length} vars · ${extraKind}${pt} · ${tag}${iq}`;
     }
     if (factsGridEl) {
       factsGridEl.textContent = `${ROWS} × ${COLS} (${(ROWS * COLS).toLocaleString()} cells)`;

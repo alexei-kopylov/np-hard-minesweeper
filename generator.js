@@ -153,6 +153,8 @@
   // Compact asymmetric subsets of outer edges {4,5,6,7}
   const VALID_OUTER_SETS_NORMAL = [
     [5, 7],
+    [4, 5],
+    [4, 7],
   ];
   const VALID_OUTER_SETS_HARD = [
     [4, 5, 6], [4, 5, 7],
@@ -350,6 +352,7 @@
       if (diff === "normal") {
         for (const v of activeOuter) oFlip[v] = 0;
       } else if (diff === "evil") {
+        // {5, 7}-flip is the unique depth-2 Evil 4-var flip pattern (North x4 stays straight for pitch=1 dip & pitch=2!)
         oFlip[4] = 0; oFlip[5] = 1; oFlip[6] = 0; oFlip[7] = 1;
       } else {
         // Hard 3-outer: [4,5,6] flips x5, [4,5,7] flips x4 -> both 29x30 tight with strict 5/5 minimality!
@@ -528,10 +531,8 @@
         diff === "evil"
           ? [4, 5, 6, 7]
           : diff === "normal"
-          ? [5, 7]
-          : rng() < 0.55
-          ? [5, 7]
-          : [4, 5, 7];
+          ? pick(rng, [[5, 7], [4, 5], [4, 7]])
+          : pick(rng, [[5, 7], [4, 5, 7]]);
       const activeOuterSet = new Set(activeOuter);
       const activeVars = [0, 1, 2, 3, ...activeOuter, 8];
       const nVars = activeVars.length;
@@ -751,47 +752,147 @@
     return curS;
   }
 
+  // Universal Pitch=2 outer wire (offset=2: just 1 single clue row/col between outer wire & inner wire!).
+  // Places the single 'S' at chosen=0 or chosen=p (sharing a corner gate's diagonal M) so the entire
+  // 1-cell clue corridor stays 100% openable with 0 leaks and preserves flip=0 parity.
+  function placeOuterPitch2(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, v, sStart, sAtEnd = false) {
+    const span = Math.abs(r2 - r1) + Math.abs(c2 - c1) - 1;
+    const p = (span - 1) / 3;
+    const bStr = sAtEnd ? "P".repeat(p) + "S" : "S" + "P".repeat(p);
+    put(r1 + odr, c1 + odc, { v, s: sStart });
+    placeTurn(r1 + 2 * odr, c1 + 2 * odc, odr, odc, adr, adc);
+    placeTurn(r2 + 2 * odr, c2 + 2 * odc, adr, adc, -odr, -odc);
+    const [er, ec, sm] = placeWire(r1 + 2 * odr + adr, c1 + 2 * odc + adc, adr, adc, bStr, v, 1 - sStart);
+    if (er + adr !== r2 + 2 * odr || ec + adc !== c2 + 2 * odc) {
+      throw new Error("Pitch-2 outer wire alignment error");
+    }
+    put(r2 + odr, c2 + odc, { v, s: 1 - sm });
+  }
+
+  // Universal Floor-Sharing Pitch=1 Inward Dip (offset=6 legs dipping down to offset=1, literally
+  // touching the inner wire skin-to-skin with 0 rows/cols between them for 5 cells!).
+  // Precondition: distance from T-splitter along (adr, adc) to (r2, c2) is d2 === 13; d1 in {4, 7, 10, 13}.
+  // Uses "PP" legs (compatible with exterior U-corners too!), 0 leaks, 100% single-click openable, flip=0.
+  function placeOuterPitch1Dip(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, d1, v, sStart) {
+    let curS;
+    [, , curS] = placeWire(r1 + odr, c1 + odc, odr, odc, "PP", v, sStart);
+    const t1r = r1 + 6 * odr, t1c = c1 + 6 * odc;
+    placeTurn(t1r, t1c, odr, odc, adr, adc);
+    const leftLen = d1 + 4; // always 2 mod 3!
+    [, , curS] = placeWire(t1r + adr, t1c + adc, adr, adc, "P".repeat((leftLen + 1) / 3), v, 1 - curS);
+    const d1r = t1r + (d1 + 5) * adr, d1c = t1c + (d1 + 5) * adc;
+    placeTurn(d1r, d1c, adr, adc, -odr, -odc);
+    [, , curS] = placeWire(d1r - odr, d1c - odc, -odr, -odc, "SP", v, 1 - curS);
+    // Floor-sharing corner 1 (inner wire itself forms the floor!): only outside M wall
+    const fc1r = r1 + odr + (d1 + 5) * adr, fc1c = c1 + odc + (d1 + 5) * adc;
+    put(fc1r - adr, fc1c - adc, "M");
+    // Touching inner wire at pitch=1 (0 rows/cols gap) for 2 P-blocks (5 cells)!
+    [, , curS] = placeWire(fc1r + adr, fc1c + adc, adr, adc, "PP", v, 1 - curS);
+    const fc2r = fc1r + 6 * adr, fc2c = fc1c + 6 * adc;
+    put(fc2r + adr, fc2c + adc, "M");
+    [, , curS] = placeWire(fc2r + odr, fc2c + odc, odr, odc, "PS", v, 1 - curS);
+    const d2r = d1r + 6 * adr, d2c = d1c + 6 * adc;
+    placeTurn(d2r, d2c, odr, odc, adr, adc);
+    [, , curS] = placeWire(d2r + adr, d2c + adc, adr, adc, "S", v, 1 - curS);
+    const t2r = r2 + 6 * odr, t2c = c2 + 6 * odc;
+    placeTurn(t2r, t2c, adr, adc, -odr, -odc);
+    const [er, ec] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PP", v, 1 - curS);
+    if (er - odr !== r2 || ec - odc !== c2) throw new Error("Pitch-1 dip alignment error");
+  }
+
   function buildBoardFromSAT(sat, rng, needBidirectional = false) {
     const activeOuterSet = new Set(sat.activeOuter);
     const { oFlip, st2, sInit } = sat;
 
-    // Compact asymmetric off-center dimensions (#1 & #2):
-    //   st2=0: (7,7,4,7) for [5,6]/[5,7]/[4,5,6]/[4,5,6,7], or (4,7,7,7) for [4,5,7]
-    //          (C0 U=[-1,-1] NW ensures both dyN=4 and dxW=4 flag cleanly!)
-    //   st2=1 (Evil): (4,13,7/10,10) saves 3+ rows over Milestone 1 while keeping C0 off-center!
+    // Compact asymmetric off-center dimensions (#1 & #2) + pitch-1 & pitch-2 parallel wire diversity!
     const bumpSideIdx =
       needBidirectional && activeOuterSet.size === 4 && oFlip[4] === 0 ? 0 : -1;
+
+    // On Normal with active North x4 ([4,5], [4,7]) or Evil 4-outer (straight North x4), use dxE=13 for a pitch=1 floor dip!
+    const useNormalNDip =
+      st2 === 0 &&
+      bumpSideIdx < 0 &&
+      activeOuterSet.has(4) &&
+      !activeOuterSet.has(6) &&
+      oFlip[4] === 0 &&
+      rng() < 0.7;
+    const useEvilNDip =
+      st2 === 1 &&
+      bumpSideIdx < 0 &&
+      activeOuterSet.size === 4 &&
+      oFlip[4] === 0 &&
+      rng() < 0.55;
 
     let dyN, dyS, dxW, dxE;
     if (st2 === 1) {
       dyN = 4;
       dyS = 13;
       dxW = bumpSideIdx === 0 ? 10 : 7;
-      dxE = 10;
+      dxE = useEvilNDip ? 13 : 10;
     } else if (bumpSideIdx === 0) {
       dyN = 4;
       dyS = 7;
       dxW = 10;
       dxE = 10;
+    } else if (useNormalNDip) {
+      // [4, 5] or [4, 7] with North x4 pitch=1 floor dip -> tight 23x25!
+      dyN = 7;
+      dyS = 7;
+      dxW = 4;
+      dxE = 13;
     } else if (!activeOuterSet.has(6) && activeOuterSet.has(4)) {
-      // [4, 5, 7]: North/East/West active, South open -> tight 19x27!
       dyN = 4;
       dyS = 7;
       dxW = 7;
       dxE = 7;
     } else {
-      // [5,6], [5,7], [4,5,6], [4,5,6,7]: asymmetric dxW=4 -> tight 17x24..27x32!
       dyN = 7;
       dyS = 7;
       dxW = 4;
       dxE = 7;
     }
 
+    // Choose per-side style ("off5", "pitch2", "pitch1") ensuring >= 1 entry door (absent, off5, or flip staircase)
+    const sideStyle = ["off5", "off5", "off5", "off5"];
+    if (useNormalNDip || useEvilNDip) sideStyle[0] = "pitch1";
+    // On st2=1 (Hard [4,5,7] or Evil {5,6}-flip), West x7 has dyS=13 & oFlip[7]=0 -> eligible for pitch=1 floor dip!
+    if (st2 === 1 && activeOuterSet.has(7) && oFlip[7] === 0 && rng() < 0.75) {
+      sideStyle[3] = "pitch1";
+    }
+    const hasDoorAlready = () => {
+      for (let si = 0; si < 4; si++) {
+        const v = 4 + si;
+        if (!activeOuterSet.has(v)) return true;
+        if (oFlip[v] === 1 || si === bumpSideIdx) return true;
+        if (sideStyle[si] === "off5") return true;
+      }
+      return false;
+    };
+    const p2Order = [0, 1, 2, 3];
+    for (let i = p2Order.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [p2Order[i], p2Order[j]] = [p2Order[j], p2Order[i]];
+    }
+    for (const si of p2Order) {
+      const v = 4 + si;
+      if (!activeOuterSet.has(v) || oFlip[v] === 1 || si === bumpSideIdx || sideStyle[si] !== "off5") continue;
+      // Avoid pitch=2 on South when st2=1 (x2 staircase splitter shifted to c0+6) or on East when wDip+dyN=4
+      if (si === 2 && st2 === 1) continue;
+      if (si === 1 && st2 === 1 && sideStyle[3] === "pitch1") continue;
+      if (rng() < 0.7) {
+        sideStyle[si] = "pitch2";
+        if (!hasDoorAlready()) sideStyle[si] = "off5";
+      }
+    }
+
     const sidePad = (si) => {
       const v = 4 + si;
       if (!activeOuterSet.has(v)) return 3;
       if (si === bumpSideIdx) return 12;
-      return oFlip[v] === 1 ? 12 : 8;
+      if (oFlip[v] === 1) return 12;
+      if (sideStyle[si] === "pitch1") return 9;
+      if (sideStyle[si] === "pitch2") return 5;
+      return 8;
     };
     const padN = sidePad(0);
     const padE = sidePad(1);
@@ -902,7 +1003,7 @@
       put(sr - 1, sc, "M");
       put(sr, sc - 1, "M"); put(sr, sc, "M"); put(sr, sc + 1, "M");
       put(sr + 1, sc - 1, "M"); put(sr + 1, sc + 1, "M");
-      placeWire(sr, sc + 2, 0, 1, "P", 2, 1 - s);
+      placeWire(sr, sc + 2, 0, 1, dxE === 13 ? "PP" : "P", 2, 1 - s);
       placeWire(sr, sc - 2, 0, -1, dxW === 10 ? "PPPPP" : "PPPP", 2, 1 - s);
       placeInnerStraight(3, 3, sInit[3], dyS, dyN);
     }
@@ -939,6 +1040,18 @@
           );
           const [er2, ec2] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PPP", v, 1 - sm);
           if (er2 - odr !== r2 || ec2 - odc !== c2) throw new Error("Bumped outer leg2 error");
+        } else if (sideStyle[sideIdx] === "pitch1") {
+          if (sideIdx === 0) {
+            placeOuterPitch1Dip(put, placeWire, placeTurn, rTop, cLeft, rTop, cRight, -1, 0, 0, 1, dxW, v, sStart);
+          } else {
+            // West x7: go South from C4(W) to C3(W) so d1=dyN, d2=dyS=13!
+            placeOuterPitch1Dip(put, placeWire, placeTurn, rTop, cLeft, rBot, cLeft, 0, -1, 1, 0, dyN, v, sStart);
+          }
+        } else if (sideStyle[sideIdx] === "pitch2") {
+          const dStart = [dxW, dyN, dxE, dyS][sideIdx];
+          const dEnd = [dxE, dyS, dxW, dyN][sideIdx];
+          const sAtEnd = dStart === 4 ? true : dEnd === 4 ? false : rng() < 0.5;
+          placeOuterPitch2(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, v, sStart, sAtEnd);
         } else {
           const mb = pick(rng, blocks1Mod3(span));
           put(r1 + odr, c1 + odc, { v, s: sStart });
@@ -986,24 +1099,34 @@
       }
     }
 
-    return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]) };
+    const wirePitches = [];
+    if (sideStyle.includes("pitch1")) wirePitches.push(1);
+    if (sideStyle.includes("pitch2")) wirePitches.push(2);
+    return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]), wirePitches };
   }
 
   // Compiler for Chorded Parallel-Wire 4-var Circuit (#5 & #2):
-  //   Supports st2=0 ((7,7,4,7) tight 24x31..26x31) and st2=1 ((4,13,7,10) tight 30x34..32x34)!
-  //   Parallel Chord x7 (C3(W) -> West -> parallel above x4 on North -> East -> C1(E)), 100% bidirectional!
+  //   Supports Roof-Sharing Pitch=1 (x7 literally touching x4!), Pitch=2 (1 clue row between x7 & x4!),
+  //   and classic Pitch=4, plus Pitch=2 (offset=2) on South x6 when st2=0!
   function buildChordParallelBoardFromSAT(sat, rng) {
     const { cflip, sInit, st2 = 0 } = sat;
+    // Choose parallel bus pitch matching cflip:
+    //   cflip === 0 -> pitch=1 (roof-sharing, 80%) or pitch=4 (20%)
+    //   cflip === 1 -> pitch=2 (1 clue row, 80%) or pitch=4 (20%)
+    const busPitch = cflip === 0 ? (rng() < 0.8 ? 1 : 4) : (rng() < 0.8 ? 2 : 4);
+    const useSouthPitch2 = st2 === 0 && rng() < 0.7;
+
     const dyN = st2 === 1 ? 4 : 7;
     const dyS = st2 === 1 ? 13 : 7;
-    const dxW = st2 === 1 ? 7 : 4;
+    const dxW = busPitch === 1 || st2 === 1 || useSouthPitch2 ? 7 : 4;
     const dxE = st2 === 1 ? 10 : 7;
-    const topOff = 9;
-    const sideOff = cflip === 1 ? 6 : 5;
+    const topOff = busPitch === 2 ? 7 : 9;
+    const sideOffW = busPitch === 4 && cflip === 1 ? 6 : 5;
+    const sideOffE = busPitch === 2 ? 11 : sideOffW;
     const padN = topOff + 3;
-    const padE = sideOff + 3;
-    const padS = 8;
-    const padW = sideOff + 3;
+    const padE = sideOffE + 3;
+    const padS = useSouthPitch2 ? 5 : 8;
+    const padW = sideOffW + 3;
 
     const H = padN + dyN + dyS + 1 + padS;
     const W = padW + dxW + dxE + 1 + padE;
@@ -1088,7 +1211,7 @@
       put(sr - 1, sc, "M");
       put(sr, sc - 1, "M"); put(sr, sc, "M"); put(sr, sc + 1, "M");
       put(sr + 1, sc - 1, "M"); put(sr + 1, sc + 1, "M");
-      placeWire(sr, sc + 2, 0, 1, "P", 2, 1 - s);
+      placeWire(sr, sc + 2, 0, 1, dxE === 13 ? "PP" : "P", 2, 1 - s);
       placeWire(sr, sc - 2, 0, -1, "PPPP", 2, 1 - s);
     }
     placeInner(3, 3, sInit[3], dyS, dyN);
@@ -1099,9 +1222,96 @@
 
     const hSpan = cRight - cLeft - 1;
 
-    // North x4 (C4(N) -- C1(N), offset=5)
+    // South x6 (C2(S) -- C3(S)): pitch=2 (offset=2) or offset=5
     {
-      const s4 = sInit[4];
+      const s6 = sInit[6];
+      if (useSouthPitch2) {
+        placeOuterPitch2(put, placeWire, placeTurn, rBot, cRight, rBot, cLeft, 1, 0, 0, -1, 6, s6, rng() < 0.5);
+      } else {
+        const mb = pick(rng, blocks1Mod3(hSpan));
+        put(rBot + 1, cRight, { v: 6, s: s6 });
+        put(rBot + 3, cRight, { v: 6, s: 1 - s6 });
+        put(rBot + 4, cRight, { v: 6, s: s6 });
+        placeTurn(rBot + 5, cRight, 1, 0, 0, -1);
+        placeTurn(rBot + 5, cLeft, 0, -1, -1, 0);
+        const [, , sm] = placeWire(rBot + 5, cRight - 1, 0, -1, mb, 6, 1 - s6);
+        const s2 = 1 - sm;
+        put(rBot + 4, cLeft, { v: 6, s: s2 });
+        put(rBot + 3, cLeft, { v: 6, s: 1 - s2 });
+        put(rBot + 1, cLeft, { v: 6, s: s2 });
+      }
+    }
+
+    // North x4 + Parallel Chord x7 at busPitch (1 = roof-sharing touching, 2 = 1 clue row, 4 = classic)
+    const s4 = sInit[4], s7 = sInit[7];
+    if (busPitch === 1) {
+      let curS = s4;
+      put(rTop - 1, cLeft, { v: 4, s: s4 });
+      put(rTop - 3, cLeft, { v: 4, s: 1 - s4 });
+      put(rTop - 4, cLeft, { v: 4, s: s4 });
+      placeTurn(rTop - 5, cLeft, -1, 0, 0, 1);
+      [, , curS] = placeWire(rTop - 5, cLeft + 1, 0, 1, "PS", 4, 1 - curS);
+      placeTurn(rTop - 5, cLeft + 5, 0, 1, -1, 0);
+      [, , curS] = placeWire(rTop - 6, cLeft + 5, -1, 0, "P", 4, 1 - curS);
+      put(rTop - 8, cLeft + 4, "M"); // roof-sharing left corner (x7 on rTop-9 forms roof!)
+      const pureLen = cRight - (cLeft + 5) - 1;
+      [, , curS] = placeWire(rTop - 8, cLeft + 6, 0, 1, "P".repeat((pureLen + 1) / 3), 4, 1 - curS);
+      put(rTop - 8, cRight + 1, "M"); // roof-sharing right corner
+      const [, , esR] = placeWire(rTop - 7, cRight, 1, 0, "PP", 4, 1 - curS);
+      put(rTop - 1, cRight, { v: 4, s: 1 - esR });
+
+      put(rBot, cLeft - 1, { v: 7, s: s7 });
+      put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
+      put(rBot, cLeft - 4, { v: 7, s: s7 });
+      placeTurn(rBot, cLeft - 5, 0, -1, -1, 0);
+      const upSpan = rBot - (rTop - 9) - 1;
+      const upB = pick(rng, blocks1Mod3(upSpan));
+      [, , curS] = placeWire(rBot - 1, cLeft - 5, -1, 0, upB, 7, 1 - s7);
+      placeTurn(rTop - 9, cLeft - 5, -1, 0, 0, 1);
+      const topSpan = (cRight + 5) - (cLeft - 5) - 1;
+      [, , curS] = placeWire(rTop - 9, cLeft - 4, 0, 1, "P".repeat((topSpan + 1) / 3), 7, 1 - curS);
+      placeTurn(rTop - 9, cRight + 5, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 8, cRight + 5, 1, 0, "PPP", 7, 1 - curS);
+      placeTurn(rTop, cRight + 5, 1, 0, 0, -1);
+      const s2 = 1 - curS;
+      put(rTop, cRight + 4, { v: 7, s: s2 });
+      put(rTop, cRight + 3, { v: 7, s: 1 - s2 });
+      put(rTop, cRight + 1, { v: 7, s: s2 });
+    } else if (busPitch === 2) {
+      const p4 = (hSpan - 1) / 3;
+      const mb4 = "S" + "P".repeat(p4);
+      put(rTop - 1, cLeft, { v: 4, s: s4 });
+      put(rTop - 3, cLeft, { v: 4, s: 1 - s4 });
+      put(rTop - 4, cLeft, { v: 4, s: s4 });
+      placeTurn(rTop - 5, cLeft, -1, 0, 0, 1);
+      placeTurn(rTop - 5, cRight, 0, 1, 1, 0);
+      const [, , sm4] = placeWire(rTop - 5, cLeft + 1, 0, 1, mb4, 4, 1 - s4);
+      const s42 = 1 - sm4;
+      put(rTop - 4, cRight, { v: 4, s: s42 });
+      put(rTop - 3, cRight, { v: 4, s: 1 - s42 });
+      put(rTop - 1, cRight, { v: 4, s: s42 });
+
+      put(rBot, cLeft - 1, { v: 7, s: s7 });
+      put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
+      put(rBot, cLeft - 4, { v: 7, s: s7 });
+      placeTurn(rBot, cLeft - 5, 0, -1, -1, 0);
+      const upSpan = rBot - (rTop - 7) - 1;
+      let curS;
+      [, , curS] = placeWire(rBot - 1, cLeft - 5, -1, 0, "P".repeat((upSpan + 1) / 3), 7, 1 - s7);
+      placeTurn(rTop - 7, cLeft - 5, -1, 0, 0, 1);
+      const cE1 = cRight + 8;
+      const topSpan = cE1 - (cLeft - 5) - 1;
+      [, , curS] = placeWire(rTop - 7, cLeft - 4, 0, 1, "P".repeat((topSpan + 1) / 3), 7, 1 - curS);
+      placeTurn(rTop - 7, cE1, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 6, cE1, 1, 0, "S", 7, 1 - curS);
+      placeTurn(rTop - 5, cE1, 1, 0, 0, 1);
+      [, , curS] = placeWire(rTop - 5, cE1 + 1, 0, 1, "P", 7, 1 - curS);
+      const cDrop = cE1 + 3;
+      placeTurn(rTop - 5, cDrop, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 4, cDrop, 1, 0, "SP", 7, 1 - curS);
+      placeTurn(rTop, cDrop, 1, 0, 0, -1);
+      placeWire(rTop, cDrop - 1, 0, -1, "PPPS", 7, 1 - curS);
+    } else {
       const mb = pick(rng, blocks1Mod3(hSpan));
       put(rTop - 1, cLeft, { v: 4, s: s4 });
       put(rTop - 3, cLeft, { v: 4, s: 1 - s4 });
@@ -1113,29 +1323,9 @@
       put(rTop - 4, cRight, { v: 4, s: s2 });
       put(rTop - 3, cRight, { v: 4, s: 1 - s2 });
       put(rTop - 1, cRight, { v: 4, s: s2 });
-    }
 
-    // South x6 (C2(S) -- C3(S), offset=5)
-    {
-      const s6 = sInit[6];
-      const mb = pick(rng, blocks1Mod3(hSpan));
-      put(rBot + 1, cRight, { v: 6, s: s6 });
-      put(rBot + 3, cRight, { v: 6, s: 1 - s6 });
-      put(rBot + 4, cRight, { v: 6, s: s6 });
-      placeTurn(rBot + 5, cRight, 1, 0, 0, -1);
-      placeTurn(rBot + 5, cLeft, 0, -1, -1, 0);
-      const [, , sm] = placeWire(rBot + 5, cRight - 1, 0, -1, mb, 6, 1 - s6);
-      const s2 = 1 - sm;
-      put(rBot + 4, cLeft, { v: 6, s: s2 });
-      put(rBot + 3, cLeft, { v: 6, s: 1 - s2 });
-      put(rBot + 1, cLeft, { v: 6, s: s2 });
-    }
-
-    // Parallel Chord x7: C3(W) -> cLeft-sideOff -> rTop-9 (parallel above x4!) -> cRight+sideOff -> C1(E)
-    {
-      const s7 = sInit[7];
       let es;
-      if (sideOff === 5) {
+      if (sideOffW === 5) {
         put(rBot, cLeft - 1, { v: 7, s: s7 });
         put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
         put(rBot, cLeft - 4, { v: 7, s: s7 });
@@ -1143,39 +1333,42 @@
       } else {
         [, , es] = placeWire(rBot, cLeft - 1, 0, -1, "PP", 7, s7);
       }
-      placeTurn(rBot, cLeft - sideOff, 0, -1, -1, 0);
-      const upSpan = rBot - (rTop - topOff) - 1;
+      placeTurn(rBot, cLeft - sideOffW, 0, -1, -1, 0);
+      const upSpan = rBot - (rTop - 9) - 1;
       const upB = pick(rng, blocks1Mod3(upSpan));
       let er, ec, curS;
-      [er, ec, curS] = placeWire(rBot - 1, cLeft - sideOff, -1, 0, upB, 7, 1 - es);
-      if (er - 1 !== rTop - topOff || ec !== cLeft - sideOff) throw new Error("Chord up alignment error");
-      placeTurn(rTop - topOff, cLeft - sideOff, -1, 0, 0, 1);
-      const topSpan = cRight + sideOff - (cLeft - sideOff) - 1;
-      const topB = sideOff === 6 ? pick(rng, blocks1Mod3(topSpan)) : "P".repeat((topSpan + 1) / 3);
-      [er, ec, curS] = placeWire(rTop - topOff, cLeft - sideOff + 1, 0, 1, topB, 7, 1 - curS);
-      if (er !== rTop - topOff || ec + 1 !== cRight + sideOff) throw new Error("Chord top alignment error");
-      placeTurn(rTop - topOff, cRight + sideOff, 0, 1, 1, 0);
-      [er, ec, curS] = placeWire(rTop - topOff + 1, cRight + sideOff, 1, 0, "PPP", 7, 1 - curS);
-      if (er + 1 !== rTop || ec !== cRight + sideOff) throw new Error("Chord drop alignment error");
-      placeTurn(rTop, cRight + sideOff, 1, 0, 0, -1);
-      if (sideOff === 5) {
-        const s2 = 1 - curS;
-        put(rTop, cRight + 4, { v: 7, s: s2 });
-        put(rTop, cRight + 3, { v: 7, s: 1 - s2 });
-        put(rTop, cRight + 1, { v: 7, s: s2 });
+      [er, ec, curS] = placeWire(rBot - 1, cLeft - sideOffW, -1, 0, upB, 7, 1 - es);
+      if (er - 1 !== rTop - 9 || ec !== cLeft - sideOffW) throw new Error("Chord up alignment error");
+      placeTurn(rTop - 9, cLeft - sideOffW, -1, 0, 0, 1);
+      const topSpan = cRight + sideOffW - (cLeft - sideOffW) - 1;
+      const topB = sideOffW === 6 ? pick(rng, blocks1Mod3(topSpan)) : "P".repeat((topSpan + 1) / 3);
+      [er, ec, curS] = placeWire(rTop - 9, cLeft - sideOffW + 1, 0, 1, topB, 7, 1 - curS);
+      if (er !== rTop - 9 || ec + 1 !== cRight + sideOffW) throw new Error("Chord top alignment error");
+      placeTurn(rTop - 9, cRight + sideOffW, 0, 1, 1, 0);
+      [er, ec, curS] = placeWire(rTop - 8, cRight + sideOffW, 1, 0, "PPP", 7, 1 - curS);
+      if (er + 1 !== rTop || ec !== cRight + sideOffW) throw new Error("Chord drop alignment error");
+      placeTurn(rTop, cRight + sideOffW, 1, 0, 0, -1);
+      if (sideOffW === 5) {
+        const s72 = 1 - curS;
+        put(rTop, cRight + 4, { v: 7, s: s72 });
+        put(rTop, cRight + 3, { v: 7, s: 1 - s72 });
+        put(rTop, cRight + 1, { v: 7, s: s72 });
       } else {
-        const [er2, ec2] = placeWire(rTop, cRight + sideOff - 1, 0, -1, "PP", 7, 1 - curS);
+        const [er2, ec2] = placeWire(rTop, cRight + sideOffW - 1, 0, -1, "PP", 7, 1 - curS);
         if (er2 !== rTop || ec2 - 1 !== cRight) throw new Error("Chord leg2 alignment error");
       }
     }
 
-    return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]) };
+    const wirePitches = [];
+    if (busPitch === 1) wirePitches.push(1);
+    if (busPitch === 2 || useSouthPitch2) wirePitches.push(2);
+    return { H, W, g, gateCoords: gates.map(([gr, gc]) => [gr, gc]), wirePitches };
   }
 
-  // Compact Asymmetric SE-Diagonal 5-var Compiler (#1, #2):
+  // Compact Asymmetric SE-Diagonal 5-var Compiler (#1, #2) + Pitch-1 & Pitch-2 Parallel Wire Diversity:
   //   C0 and C2 linked by 10x13 diagonal wire x8 across SE quadrant.
-  //   Normal/Hard (2-outer [5,7] or 3-outer [4,5,7]): st0=0, dxW=4 ([5,7] 20x30!) or dxW=7 ([4,5,7] 25x33!).
-  //   Evil (4-outer, st0=1 North x0 staircase, 1-flip x4): 33x41 tight (outer) or bumped x5 37x41 tight (interior)!
+  //   Normal/Hard: North x4 (dxE=13) supports pitch=1 floor dip & pitch=2; East x5 / West x7 support pitch=2.
+  //   Evil (st0=1, dyN=13, dyS=10): West x7 & East x5 BOTH support pitch=1 floor dip & pitch=2!
   function build5VarBoardFromSAT(sat, rng, needBidirectional = false) {
     const activeOuterSet = new Set(sat.activeOuter);
     const { oFlip, sInit, st0 = 0 } = sat;
@@ -1186,10 +1379,60 @@
     const dxW = activeOuterSet.size === 4 || (activeOuterSet.has(4) && needBidirectional) ? 7 : 4;
     const dxE = 13;
 
-    const padN = !activeOuterSet.has(4) ? 3 : oFlip[4] === 1 ? 12 : 8;
-    const padE = !activeOuterSet.has(5) ? 3 : bump5E || oFlip[5] === 1 ? 12 : 8;
-    const padS = activeOuterSet.has(6) ? 9 : 3; // x6 uses 'PP' legs (off=6) for C2 exterior SW U-corner!
-    const padW = activeOuterSet.has(7) ? (oFlip[7] === 1 ? 12 : 8) : 3;
+    // Choose per-side style ("off5", "pitch2", "pitch1") ensuring >= 1 entry door & compact width
+    const sideStyle = ["off5", "off5", "off5", "off5"];
+    if (st0 === 0 && activeOuterSet.has(4) && oFlip[4] === 0) {
+      const r = rng();
+      if (r < 0.55) sideStyle[0] = "pitch1";
+      else if (r < 0.85) sideStyle[0] = "pitch2";
+    }
+    if (st0 === 1 && !bump5E) {
+      // Evil: dyN=13, dyS=10 -> both West x7 (C3->C4) and East x5 (C2->C1) can use pitch=1 dip or pitch=2!
+      const evilModes = [
+        ["pitch1", "pitch2"],
+        ["pitch2", "pitch1"],
+        ["pitch1", "off5"],
+        ["off5", "pitch1"],
+        ["pitch2", "pitch2"],
+        ["off5", "off5"],
+      ];
+      const [wSt, eSt] = pick(rng, evilModes);
+      if (activeOuterSet.has(7) && oFlip[7] === 0) sideStyle[3] = wSt;
+      if (activeOuterSet.has(5) && oFlip[5] === 0) sideStyle[1] = eSt;
+    } else {
+      const hasDoor = () => {
+        for (let si = 0; si < 4; si++) {
+          const v = 4 + si;
+          if (!activeOuterSet.has(v)) return true;
+          if (oFlip[v] === 1 || (v === 5 && bump5E) || v === 6) return true;
+          if (sideStyle[si] === "off5") return true;
+        }
+        return false;
+      };
+      const order = rng() < 0.5 ? [1, 3] : [3, 1];
+      for (const si of order) {
+        const v = 4 + si;
+        if (!activeOuterSet.has(v) || oFlip[v] === 1 || (v === 5 && bump5E)) continue;
+        if (rng() < 0.65) {
+          sideStyle[si] = "pitch2";
+          if (!hasDoor()) sideStyle[si] = "off5";
+        }
+      }
+    }
+
+    const sidePad = (si) => {
+      const v = 4 + si;
+      if (!activeOuterSet.has(v)) return 3;
+      if (v === 6) return 9; // x6 uses 'PP' legs (off=6) for C2 exterior SW U-corner
+      if ((v === 5 && bump5E) || oFlip[v] === 1) return 12;
+      if (sideStyle[si] === "pitch1") return 9;
+      if (sideStyle[si] === "pitch2") return 5;
+      return 8;
+    };
+    const padN = sidePad(0);
+    const padE = sidePad(1);
+    const padS = sidePad(2);
+    const padW = sidePad(3);
 
     const H = padN + dyN + dyS + 1 + padS;
     const W = padW + dxW + dxE + 1 + padE;
@@ -1308,7 +1551,9 @@
       [7, rBot, cLeft, rTop, cLeft, 0, -1, -1, 0],
     ];
 
-    for (let [v, r1, c1, r2, c2, odr, odc, adr, adc] of outerCfg) {
+    const usedPitches = new Set();
+    for (let si = 0; si < 4; si++) {
+      let [v, r1, c1, r2, c2, odr, odc, adr, adc] = outerCfg[si];
       if (!activeOuterSet.has(v)) {
         put(r1 + odr, c1 + odc, "M");
         put(r2 + odr, c2 + odc, "M");
@@ -1339,6 +1584,21 @@
         if (er + adr !== t2r || ec + adc !== t2c) throw new Error("5var outer S alignment error");
         const [er2, ec2] = placeWire(t2r - odr, t2c - odc, -odr, -odc, "PP", v, 1 - sm);
         if (er2 - odr !== r2 || ec2 - odc !== c2) throw new Error("5var outer S leg2 error");
+      } else if (oFlip[v] === 0 && sideStyle[si] === "pitch1") {
+        if (si === 0) {
+          placeOuterPitch1Dip(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, dxW, v, sStart);
+        } else if (si === 3) {
+          // West x7 C3 -> C4 (d1 = dyS = 10, d2 = dyN = 13)
+          placeOuterPitch1Dip(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, dyS, v, sStart);
+        } else {
+          // East x5 C2 -> C1 (reversed: d1 = dyS = 10, d2 = dyN = 13, flip=0 so sStart identical!)
+          placeOuterPitch1Dip(put, placeWire, placeTurn, r2, c2, r1, c1, odr, odc, -adr, -adc, dyS, v, sStart);
+        }
+        usedPitches.add(1);
+      } else if (oFlip[v] === 0 && sideStyle[si] === "pitch2") {
+        const sAtEnd = si === 0 && dxW === 4 ? true : rng() < 0.5;
+        placeOuterPitch2(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, v, sStart, sAtEnd);
+        usedPitches.add(2);
       } else if (oFlip[v] === 0) {
         const mb = pick(rng, blocks1Mod3(span));
         put(r1 + odr, c1 + odc, { v, s: sStart });
@@ -1399,7 +1659,331 @@
     L(8, 8, { v: 8, s: s8 }); L(8, 9, { v: 8, s: 1 - s8 });
     L(8, 11, { v: 8, s: s8 }); L(9, 12, { v: 8, s: 1 - s8 }); L(7, 11, "M"); L(7, 12, "M");
 
-    return { H, W, g, gateCoords };
+    return { H, W, g, gateCoords, wirePitches: Array.from(usedPitches).sort((a, b) => a - b) };
+  }
+
+  // 5-var Roof-Sharing Parallel-Chord Compiler (pitch=1 touching OR pitch=2 1-clue-row bus on North + SE diag x8!)
+  //   Outer wires: x4 (C4(N)--C1(N)), x6 (C2(S)--C3(S), off=6), and North parallel chord x7 (C3(W)--C1(E))!
+  function generateRandomSAT5VarChord(rng, difficulty = "hard") {
+    const diff = difficulty === "normal" ? "normal" : "hard";
+    const activeOuter = [4, 6, 7];
+    const activeVars = [0, 1, 2, 3, 4, 6, 7, 8];
+    const nVars = activeVars.length;
+    const busPitch = rng() < 0.55 ? 1 : 2;
+    const cflip = busPitch === 2 ? 1 : 0;
+
+    for (let tries = 0; tries < 25000; tries++) {
+      const sInit = Array.from({ length: 9 }, () => (rng() < 0.5 ? 1 : 0));
+      const c0Lits = [0, 1, 2, 3, 8].map((v) => ({ v, s: sInit[v] }));
+      const c1Lits = [
+        { v: 0, s: sInit[0] ^ 1 },
+        { v: 1, s: sInit[1] ^ 1 },
+        { v: 4, s: sInit[4] },
+        { v: 7, s: sInit[7] ^ cflip },
+      ];
+      const c2Lits = [
+        { v: 1, s: sInit[1] ^ 1 },
+        { v: 2, s: sInit[2] ^ 1 },
+        { v: 6, s: sInit[6] },
+        { v: 8, s: sInit[8] ^ 1 },
+      ];
+      const c3Lits = [
+        { v: 2, s: sInit[2] ^ 1 },
+        { v: 3, s: sInit[3] ^ 1 },
+        { v: 6, s: sInit[6] },
+        { v: 7, s: sInit[7] },
+      ];
+      const c4Lits = [
+        { v: 3, s: sInit[3] ^ 1 },
+        { v: 0, s: sInit[0] ^ 1 },
+        { v: 4, s: sInit[4] },
+      ];
+
+      const gateLits = [c0Lits, c1Lits, c2Lits, c3Lits, c4Lits];
+      const ks = gateLits.map((lits) => {
+        if (lits.length === 5) return pick(rng, [2, 3]);
+        if (lits.length === 4) return pick(rng, [1, 2, 2, 3]);
+        return pick(rng, [1, 2]);
+      });
+      const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
+
+      const wireWeights = Array(9).fill(0);
+      wireWeights[4] = sInit[4] ? 1 : -1;
+      wireWeights[6] = sInit[6] ? 1 : -1;
+      wireWeights[7] = cflip ? 0 : (sInit[7] ? 1 : -1);
+
+      const sols = [];
+      const totalMasks = 1 << nVars;
+      for (let mask = 0; mask < totalMasks; mask++) {
+        let ok = true;
+        for (let ci = 0; ci < 5; ci++) {
+          const { k, lits } = clauses[ci];
+          let sum = 0;
+          for (let j = 0; j < lits.length; j++) {
+            if (((mask >> activeVars.indexOf(lits[j].v)) & 1) === lits[j].s) sum++;
+          }
+          if (sum !== k) { ok = false; break; }
+        }
+        if (ok) {
+          const a = {};
+          for (let i = 0; i < nVars; i++) a[activeVars[i]] = (mask >> i) & 1;
+          sols.push(a);
+          if (sols.length > 2) break;
+        }
+      }
+      if (sols.length !== 1 && sols.length !== 2) continue;
+
+      const weightOf = (a) => {
+        let w = 0;
+        for (const v of activeVars) w += wireWeights[v] * a[v];
+        return w;
+      };
+      if (sols.length === 2 && weightOf(sols[0]) === weightOf(sols[1])) continue;
+
+      const tryIdxs = sols.length === 2 ? (rng() < 0.5 ? [0, 1] : [1, 0]) : [0];
+      let chosenIdx = -1;
+      let chosenDrops = null;
+      for (const si of tryIdxs) {
+        const targetWeight = weightOf(sols[si]);
+        const dropCounts = [];
+        let nonRedundant = 0;
+        for (let drop = 0; drop < 5; drop++) {
+          let cnt = 0;
+          for (let mask = 0; mask < totalMasks; mask++) {
+            if (sols.length === 2) {
+              let w = 0;
+              for (let i = 0; i < nVars; i++) w += wireWeights[activeVars[i]] * ((mask >> i) & 1);
+              if (w !== targetWeight) continue;
+            }
+            let ok = true;
+            for (let ci = 0; ci < 5; ci++) {
+              if (ci === drop) continue;
+              const { k, lits } = clauses[ci];
+              let sum = 0;
+              for (let j = 0; j < lits.length; j++) {
+                if (((mask >> activeVars.indexOf(lits[j].v)) & 1) === lits[j].s) sum++;
+              }
+              if (sum !== k) { ok = false; break; }
+            }
+            if (ok) { cnt++; if (cnt >= 2) break; }
+          }
+          if (cnt >= 2) nonRedundant++;
+          dropCounts.push(cnt);
+        }
+        if (nonRedundant === 5) {
+          chosenIdx = si;
+          chosenDrops = dropCounts;
+          break;
+        }
+      }
+      if (chosenIdx < 0) continue;
+
+      const pairwiseForced = countPairwiseForced(clauses);
+      if (diff === "hard" && pairwiseForced > 0) continue;
+
+      const cnf = [];
+      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
+      let lookahead1Forced = 0;
+      for (const v of activeVars) {
+        if (runUnitProp(cnf, new Map([[v, 0]])) === null || runUnitProp(cnf, new Map([[v, 1]])) === null) {
+          lookahead1Forced++;
+        }
+      }
+
+      return {
+        circuitKind: "5var-chord",
+        numVars: 9,
+        difficulty: diff,
+        activeOuter,
+        activeVars,
+        sInit,
+        oFlip: { 4: 0, 6: 0, 7: cflip },
+        busPitch,
+        ks,
+        clauses,
+        sols,
+        solIdx: chosenIdx,
+        chosenSol: sols[chosenIdx],
+        dropCounts: chosenDrops,
+        pairwiseForced,
+        lookahead1Forced,
+      };
+    }
+    throw new Error(`Failed to sample a ${diff} 5-var chord SAT formula`);
+  }
+
+  function build5VarChordBoardFromSAT(sat, rng) {
+    const { sInit, busPitch = 1 } = sat;
+    const dyN = 7, dyS = 10, dxW = 4, dxE = 13;
+    const padN = busPitch === 2 ? 10 : 12;
+    const padS = 9;
+    const padW = 8;
+    const padE = busPitch === 2 ? 14 : 8;
+
+    const H = padN + dyN + dyS + 1 + padS;
+    const W = padW + dxW + dxE + 1 + padE;
+    const rTop = padN, r0 = padN + dyN, rBot = r0 + dyS;
+    const cLeft = padW, c0 = padW + dxW, cRight = c0 + dxE;
+
+    const g = Array.from({ length: H }, () => Array(W).fill("."));
+    function put(r, c, val) {
+      if (r < 0 || r >= H || c < 0 || c >= W) throw new Error(`5varChord OOB (${r},${c})`);
+      const cur = g[r][c];
+      if (cur !== ".") {
+        const same =
+          cur === val ||
+          (typeof cur === "object" && typeof val === "object" && cur.v === val.v && cur.s === val.s);
+        if (!same) throw new Error(`5varChord collision at (${r},${c})`);
+      }
+      g[r][c] = val;
+    }
+    function placeWire(r, c, dr, dc, blocks, v, s) {
+      const pr = -dc, pc = dr;
+      let er = r, ec = c, es = s;
+      for (let bi = 0; bi < blocks.length; bi++) {
+        if (bi > 0) { r += dr; c += dc; s = 1 - s; }
+        const b = blocks[bi];
+        if (b === "P") {
+          put(r, c, { v, s }); r += dr; c += dc; s = 1 - s;
+          put(r, c, { v, s }); er = r; ec = c; es = s; r += dr; c += dc;
+        } else if (b === "S") {
+          put(r, c, { v, s }); put(r + pr, c + pc, "M"); put(r - pr, c - pc, "M");
+          er = r; ec = c; es = s; r += dr; c += dc;
+        }
+      }
+      return [er, ec, es];
+    }
+    function placeTurn(tr, tc, inDr, inDc, outDr, outDc) {
+      put(tr + inDr, tc + inDc, "M");
+      put(tr - outDr, tc - outDc, "M");
+    }
+
+    const gateCoords = [[r0, c0], [rTop, cRight], [rBot, cRight], [rBot, cLeft], [rTop, cLeft]];
+    put(r0 - 1, c0 + 1, "M"); put(r0 + 1, c0 - 1, "M");
+    put(rBot - 1, cRight + 1, "M"); put(rBot + 1, cRight + 1, "M");
+    for (const [gr, gc, [ur, uc]] of [
+      [rTop, cRight, [1, -1]], [rBot, cLeft, [-1, 1]], [rTop, cLeft, [1, 1]],
+    ]) {
+      for (const dr of [-1, 1]) for (const dc of [-1, 1]) {
+        if (dr !== ur || dc !== uc) put(gr + dr, gc + dc, "M");
+      }
+    }
+
+    for (let dirIdx = 0; dirIdx < 4; dirIdx++) {
+      const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][dirIdx];
+      const ldr = -dc, ldc = dr, rdr = dc, rdc = -dr;
+      const d = [dyN, dxE, dyS, dxW][dirIdx];
+      const lSpan = [dxW, dyN, dxE, dyS][dirIdx];
+      const rSpan = [dxE, dyS, dxW, dyN][dirIdx];
+      const ps = (k, p, val) => put(r0 + k * dr + p * rdr, c0 + k * dc + p * rdc, val);
+      ps(d, -1, "M"); ps(d, 0, "M"); ps(d, 1, "M");
+      ps(d + 1, -1, "M"); ps(d + 1, 1, "M");
+      placeWire(r0 + dr, c0 + dc, dr, dc, "P".repeat((d - 1) / 3), dirIdx, sInit[dirIdx]);
+      ps(d - 1, 0, "M");
+      placeWire(r0 + d * dr + 2 * ldr, c0 + d * dc + 2 * ldc, ldr, ldc, "P".repeat((lSpan - 1) / 3), dirIdx, sInit[dirIdx]);
+      placeWire(r0 + d * dr + 2 * rdr, c0 + d * dc + 2 * rdc, rdr, rdc, "P".repeat((rSpan - 1) / 3), dirIdx, sInit[dirIdx]);
+    }
+
+    // Cap unused ports: C4(W) and C2(E)
+    put(rTop, cLeft - 1, "M");
+    put(rBot, cRight + 1, "M");
+
+    const hSpan = cRight - cLeft - 1;
+    // South x6 at offset=6 ("PP" legs for C2 exterior SW U-corner)
+    {
+      const s6 = sInit[6];
+      const [, , es] = placeWire(rBot + 1, cRight, 1, 0, "PP", 6, s6);
+      placeTurn(rBot + 6, cRight, 1, 0, 0, -1);
+      placeTurn(rBot + 6, cLeft, 0, -1, -1, 0);
+      const [, , sm] = placeWire(rBot + 6, cRight - 1, 0, -1, pick(rng, blocks1Mod3(hSpan)), 6, 1 - es);
+      placeWire(rBot + 5, cLeft, -1, 0, "PP", 6, 1 - sm);
+    }
+
+    // North x4 + Parallel Chord x7 at busPitch (1 = roof-sharing touching, 2 = 1 clue row)
+    const s4 = sInit[4], s7 = sInit[7];
+    if (busPitch === 1) {
+      let curS = s4;
+      put(rTop - 1, cLeft, { v: 4, s: s4 });
+      put(rTop - 3, cLeft, { v: 4, s: 1 - s4 });
+      put(rTop - 4, cLeft, { v: 4, s: s4 });
+      placeTurn(rTop - 5, cLeft, -1, 0, 0, 1);
+      [, , curS] = placeWire(rTop - 5, cLeft + 1, 0, 1, "PS", 4, 1 - curS);
+      placeTurn(rTop - 5, cLeft + 5, 0, 1, -1, 0);
+      [, , curS] = placeWire(rTop - 6, cLeft + 5, -1, 0, "P", 4, 1 - curS);
+      put(rTop - 8, cLeft + 4, "M");
+      const pureLen = cRight - (cLeft + 5) - 1;
+      [, , curS] = placeWire(rTop - 8, cLeft + 6, 0, 1, "P".repeat((pureLen + 1) / 3), 4, 1 - curS);
+      put(rTop - 8, cRight + 1, "M");
+      const [, , esR] = placeWire(rTop - 7, cRight, 1, 0, "PP", 4, 1 - curS);
+      put(rTop - 1, cRight, { v: 4, s: 1 - esR });
+
+      put(rBot, cLeft - 1, { v: 7, s: s7 });
+      put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
+      put(rBot, cLeft - 4, { v: 7, s: s7 });
+      placeTurn(rBot, cLeft - 5, 0, -1, -1, 0);
+      const upSpan = rBot - (rTop - 9) - 1;
+      [, , curS] = placeWire(rBot - 1, cLeft - 5, -1, 0, pick(rng, blocks1Mod3(upSpan)), 7, 1 - s7);
+      placeTurn(rTop - 9, cLeft - 5, -1, 0, 0, 1);
+      const topSpan = (cRight + 5) - (cLeft - 5) - 1;
+      [, , curS] = placeWire(rTop - 9, cLeft - 4, 0, 1, "P".repeat((topSpan + 1) / 3), 7, 1 - curS);
+      placeTurn(rTop - 9, cRight + 5, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 8, cRight + 5, 1, 0, "PPP", 7, 1 - curS);
+      placeTurn(rTop, cRight + 5, 1, 0, 0, -1);
+      const s2 = 1 - curS;
+      put(rTop, cRight + 4, { v: 7, s: s2 });
+      put(rTop, cRight + 3, { v: 7, s: 1 - s2 });
+      put(rTop, cRight + 1, { v: 7, s: s2 });
+    } else {
+      const p4 = (hSpan - 1) / 3;
+      const mb4 = "S" + "P".repeat(p4);
+      put(rTop - 1, cLeft, { v: 4, s: s4 });
+      put(rTop - 3, cLeft, { v: 4, s: 1 - s4 });
+      put(rTop - 4, cLeft, { v: 4, s: s4 });
+      placeTurn(rTop - 5, cLeft, -1, 0, 0, 1);
+      placeTurn(rTop - 5, cRight, 0, 1, 1, 0);
+      const [, , sm4] = placeWire(rTop - 5, cLeft + 1, 0, 1, mb4, 4, 1 - s4);
+      const s42 = 1 - sm4;
+      put(rTop - 4, cRight, { v: 4, s: s42 });
+      put(rTop - 3, cRight, { v: 4, s: 1 - s42 });
+      put(rTop - 1, cRight, { v: 4, s: s42 });
+
+      put(rBot, cLeft - 1, { v: 7, s: s7 });
+      put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
+      put(rBot, cLeft - 4, { v: 7, s: s7 });
+      placeTurn(rBot, cLeft - 5, 0, -1, -1, 0);
+      const upSpan = rBot - (rTop - 7) - 1;
+      let curS;
+      [, , curS] = placeWire(rBot - 1, cLeft - 5, -1, 0, "P".repeat((upSpan + 1) / 3), 7, 1 - s7);
+      placeTurn(rTop - 7, cLeft - 5, -1, 0, 0, 1);
+      const cE1 = cRight + 8;
+      const topSpan = cE1 - (cLeft - 5) - 1;
+      [, , curS] = placeWire(rTop - 7, cLeft - 4, 0, 1, "P".repeat((topSpan + 1) / 3), 7, 1 - curS);
+      placeTurn(rTop - 7, cE1, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 6, cE1, 1, 0, "S", 7, 1 - curS);
+      placeTurn(rTop - 5, cE1, 1, 0, 0, 1);
+      [, , curS] = placeWire(rTop - 5, cE1 + 1, 0, 1, "P", 7, 1 - curS);
+      const cDrop = cE1 + 3;
+      placeTurn(rTop - 5, cDrop, 0, 1, 1, 0);
+      [, , curS] = placeWire(rTop - 4, cDrop, 1, 0, "SP", 7, 1 - curS);
+      placeTurn(rTop, cDrop, 1, 0, 0, -1);
+      placeWire(rTop, cDrop - 1, 0, -1, "PPPS", 7, 1 - curS);
+    }
+
+    // SE diagonal wire x8 (C0 -> C2)
+    const L = (dr, dc, val) => put(r0 + dr, c0 + dc, val);
+    const s8 = sInit[8];
+    L(1, 1, { v: 8, s: s8 }); L(2, 2, { v: 8, s: 1 - s8 }); L(1, 3, "M"); L(2, 3, "M");
+    L(4, 2, { v: 8, s: s8 }); L(5, 2, { v: 8, s: 1 - s8 });
+    L(7, 2, "M"); L(6, 1, "M");
+    L(6, 3, { v: 8, s: s8 }); L(5, 3, "M"); L(7, 3, "M");
+    L(6, 5, { v: 8, s: 1 - s8 }); L(6, 6, { v: 8, s: s8 });
+    L(6, 8, "M"); L(5, 7, "M");
+    L(7, 7, { v: 8, s: 1 - s8 }); L(7, 6, "M"); L(7, 8, "M");
+    L(9, 7, "M"); L(8, 6, "M");
+    L(8, 8, { v: 8, s: s8 }); L(8, 9, { v: 8, s: 1 - s8 });
+    L(8, 11, { v: 8, s: s8 }); L(9, 12, { v: 8, s: 1 - s8 }); L(7, 11, "M"); L(7, 12, "M");
+
+    return { H, W, g, gateCoords, wirePitches: [busPitch] };
   }
 
   // =========================================================================
@@ -1413,7 +1997,7 @@
       diff === "evil"
         ? [[4, 5, 6, 7]]
         : diff === "normal"
-        ? [[5, 7]]
+        ? [[5, 7], [4, 5], [4, 7]]
         : [[5, 7], [4, 5, 7]];
 
     for (let tries = 0; tries < 25000; tries++) {
@@ -1568,10 +2152,36 @@
     const activeOuterSet = new Set(activeOuter);
     const dyN = 10, dxE = 13, dyS = 10, dxW = 13;
 
+    // Choose pitch=1 floor dips on North x4 / South x6 and pitch=2 on East x5 / West x7:
+    //   - North x4 (dxW=dxE=13) always uses padN=9 ("PP" legs) -> supports pitch=1 floor dip at ZERO size cost!
+    //   - South x6 (Evil, dxW=dxE=13) supports pitch=1 floor dip when West x7 is off5 (avoids NW seal when N=off6, S=p1, W=p2).
+    //   - East x5 / West x7 support pitch=2 (keeping >= 1 entry door on 4-outer Evil boards).
+    const sideStyle = ["off6", "off5", "off6", "off5"];
+    if (activeOuterSet.has(4) && rng() < 0.65) sideStyle[0] = "pitch1";
+    const is4Outer = activeOuterSet.size === 4;
+    if (!bump5E) {
+      if (is4Outer) {
+        // Keep >= 1 of {E, W} as off5 entry door on Evil!
+        const r = rng();
+        if (r < 0.4) sideStyle[1] = "pitch2";
+        else if (r < 0.8) sideStyle[3] = "pitch2";
+      } else {
+        const order = rng() < 0.5 ? [1, 3] : [3, 1];
+        for (const si of order) {
+          const v = 4 + si;
+          if (!activeOuterSet.has(v)) continue;
+          if (rng() < 0.65) sideStyle[si] = "pitch2";
+        }
+      }
+    }
+    if (activeOuterSet.has(6) && (sideStyle[3] !== "pitch2" || sideStyle[0] === "pitch1") && rng() < 0.55) {
+      sideStyle[2] = "pitch1";
+    }
+
     const padN = activeOuterSet.has(4) ? 9 : 3;
     const padS = activeOuterSet.has(6) ? 9 : 3;
-    const padE = activeOuterSet.has(5) ? (bump5E ? 12 : 8) : 3;
-    const padW = activeOuterSet.has(7) ? 8 : 3;
+    const padE = !activeOuterSet.has(5) ? 3 : bump5E ? 12 : sideStyle[1] === "pitch2" ? 5 : 8;
+    const padW = !activeOuterSet.has(7) ? 3 : sideStyle[3] === "pitch2" ? 5 : 8;
 
     const r0 = padN + dyN;
     const c0 = padW + dxW;
@@ -1650,7 +2260,9 @@
       [6, rBot, cRight, rBot, cLeft, 1, 0, 0, -1],
       [7, rBot, cLeft, rTop, cLeft, 0, -1, -1, 0],
     ];
-    for (let [v, r1, c1, r2, c2, odr, odc, adr, adc] of outerCfg) {
+    const usedPitches = new Set();
+    for (let si = 0; si < 4; si++) {
+      const [v, r1, c1, r2, c2, odr, odc, adr, adc] = outerCfg[si];
       if (!activeOuterSet.has(v)) {
         put(r1 + odr, c1 + odc, "M");
         put(r2 + odr, c2 + odc, "M");
@@ -1668,6 +2280,9 @@
           placeWire, placeTurn, t1r, t1c, t2r, t2c, odr, odc, adr, adc, span, v, 1 - es, true, rng
         );
         placeWire(t2r - odr, t2c - odc, -odr, -odc, "PPP", v, 1 - sm);
+      } else if ((v === 4 || v === 6) && sideStyle[si] === "pitch1") {
+        placeOuterPitch1Dip(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, 13, v, sStart);
+        usedPitches.add(1);
       } else if (v === 4 || v === 6) {
         // North x4 and South x6 use "PP" legs (offset=6) so C4/C2 exterior U-corners have zero leak!
         const mb = pick(rng, blocks1Mod3(span));
@@ -1678,6 +2293,9 @@
         placeTurn(t2r, t2c, adr, adc, -odr, -odc);
         const [, , sm] = placeWire(t1r + adr, t1c + adc, adr, adc, mb, v, 1 - es);
         placeWire(t2r - odr, t2c - odc, -odr, -odc, "PP", v, 1 - sm);
+      } else if (sideStyle[si] === "pitch2") {
+        placeOuterPitch2(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, v, sStart, rng() < 0.5);
+        usedPitches.add(2);
       } else {
         const mb = pick(rng, blocks1Mod3(span));
         put(r1 + odr, c1 + odc, { v, s: sStart });
@@ -1712,7 +2330,300 @@
     placeDiag(1, 1, 8, sInit[8]);
     placeDiag(-1, -1, 9, sInit[9]);
 
-    return { H, W, g, gateCoords };
+    return { H, W, g, gateCoords, wirePitches: Array.from(usedPitches).sort((a, b) => a - b) };
+  }
+
+  // 6-var West Roof-Sharing Parallel-Chord Compiler (33x40 tight!):
+  //   Outer wires: West x4 (C1(N)--C3(S)) touching West x7 (C3(W)--C4(W)) skin-to-skin (pitch=1),
+  //   PLUS East x5 (C1(E)--C2(E)) at pitch=2, PLUS dual 10x13 diagonals x8 (SE) & x9 (NW)!
+  function generateRandomSAT6VarChord(rng, difficulty = "hard") {
+    const diff = difficulty === "normal" ? "normal" : "hard";
+    const activeOuter = [4, 5, 7];
+    const activeVars = [0, 1, 2, 3, 4, 5, 7, 8, 9];
+    const nVars = activeVars.length;
+
+    for (let tries = 0; tries < 25000; tries++) {
+      const sInit = Array.from({ length: 10 }, () => (rng() < 0.5 ? 1 : 0));
+      const c0Lits = [0, 1, 2, 3, 8, 9].map((v) => ({ v, s: sInit[v] }));
+      const c1Lits = [
+        { v: 0, s: sInit[0] ^ 1 },
+        { v: 1, s: sInit[1] ^ 1 },
+        { v: 4, s: sInit[4] },
+        { v: 5, s: sInit[5] },
+      ];
+      const c2Lits = [
+        { v: 1, s: sInit[1] ^ 1 },
+        { v: 2, s: sInit[2] ^ 1 },
+        { v: 5, s: sInit[5] },
+        { v: 8, s: sInit[8] ^ 1 },
+      ];
+      const c3Lits = [
+        { v: 2, s: sInit[2] ^ 1 },
+        { v: 3, s: sInit[3] ^ 1 },
+        { v: 4, s: sInit[4] },
+        { v: 7, s: sInit[7] },
+      ];
+      const c4Lits = [
+        { v: 3, s: sInit[3] ^ 1 },
+        { v: 0, s: sInit[0] ^ 1 },
+        { v: 7, s: sInit[7] },
+        { v: 9, s: sInit[9] ^ 1 },
+      ];
+
+      const gateLits = [c0Lits, c1Lits, c2Lits, c3Lits, c4Lits];
+      const ks = gateLits.map((lits) =>
+        lits.length === 6 ? pick(rng, [2, 3, 3, 4]) : pick(rng, [1, 2, 2, 3])
+      );
+      const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
+
+      const wireWeights = Array(10).fill(0);
+      for (const v of activeOuter) wireWeights[v] = sInit[v] ? 1 : -1;
+
+      const sols = [];
+      const totalMasks = 1 << nVars;
+      for (let mask = 0; mask < totalMasks; mask++) {
+        let ok = true;
+        for (let ci = 0; ci < 5; ci++) {
+          const { k, lits } = clauses[ci];
+          let sum = 0;
+          for (let j = 0; j < lits.length; j++) {
+            if (((mask >> activeVars.indexOf(lits[j].v)) & 1) === lits[j].s) sum++;
+          }
+          if (sum !== k) { ok = false; break; }
+        }
+        if (ok) {
+          const a = {};
+          for (let i = 0; i < nVars; i++) a[activeVars[i]] = (mask >> i) & 1;
+          sols.push(a);
+          if (sols.length > 2) break;
+        }
+      }
+      if (sols.length !== 1 && sols.length !== 2) continue;
+
+      const weightOf = (a) => {
+        let w = 0;
+        for (const v of activeVars) w += wireWeights[v] * a[v];
+        return w;
+      };
+      if (sols.length === 2 && weightOf(sols[0]) === weightOf(sols[1])) continue;
+
+      const tryIdxs = sols.length === 2 ? (rng() < 0.5 ? [0, 1] : [1, 0]) : [0];
+      let chosenIdx = -1;
+      let chosenDrops = null;
+      for (const si of tryIdxs) {
+        const targetWeight = weightOf(sols[si]);
+        const dropCounts = [];
+        let nonRedundant = 0;
+        for (let drop = 0; drop < 5; drop++) {
+          let cnt = 0;
+          for (let mask = 0; mask < totalMasks; mask++) {
+            if (sols.length === 2) {
+              let w = 0;
+              for (let i = 0; i < nVars; i++) w += wireWeights[activeVars[i]] * ((mask >> i) & 1);
+              if (w !== targetWeight) continue;
+            }
+            let ok = true;
+            for (let ci = 0; ci < 5; ci++) {
+              if (ci === drop) continue;
+              const { k, lits } = clauses[ci];
+              let sum = 0;
+              for (let j = 0; j < lits.length; j++) {
+                if (((mask >> activeVars.indexOf(lits[j].v)) & 1) === lits[j].s) sum++;
+              }
+              if (sum !== k) { ok = false; break; }
+            }
+            if (ok) { cnt++; if (cnt >= 2) break; }
+          }
+          if (cnt >= 2) nonRedundant++;
+          dropCounts.push(cnt);
+        }
+        if (nonRedundant === 5) {
+          chosenIdx = si;
+          chosenDrops = dropCounts;
+          break;
+        }
+      }
+      if (chosenIdx < 0) continue;
+
+      const pairwiseForced = countPairwiseForced(clauses);
+      if (diff === "hard" && pairwiseForced > 0) continue;
+
+      const cnf = [];
+      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
+      let lookahead1Forced = 0;
+      for (const v of activeVars) {
+        if (runUnitProp(cnf, new Map([[v, 0]])) === null || runUnitProp(cnf, new Map([[v, 1]])) === null) {
+          lookahead1Forced++;
+        }
+      }
+
+      return {
+        circuitKind: "6var-chord",
+        numVars: 10,
+        difficulty: diff,
+        activeOuter,
+        activeVars,
+        sInit,
+        oFlip: { 4: 0, 5: 0, 7: 0 },
+        ks,
+        clauses,
+        sols,
+        solIdx: chosenIdx,
+        chosenSol: sols[chosenIdx],
+        dropCounts: chosenDrops,
+        pairwiseForced,
+        lookahead1Forced,
+      };
+    }
+    throw new Error(`Failed to sample a ${diff} 6-var chord SAT formula`);
+  }
+
+  function build6VarChordBoardFromSAT(sat, rng) {
+    const { sInit } = sat;
+    const dyN = 10, dyS = 10, dxW = 13, dxE = 13;
+    const useEastPitch2 = rng() < 0.7;
+    const padN = 8, padS = 8, padW = 12, padE = useEastPitch2 ? 5 : 8;
+    const r0 = padN + dyN, c0 = padW + dxW;
+    const rTop = r0 - dyN, rBot = r0 + dyS, cLeft = c0 - dxW, cRight = c0 + dxE;
+    const H = rBot + padS + 1, W = cRight + padE + 1;
+
+    const g = Array.from({ length: H }, () => Array(W).fill("."));
+    function put(r, c, val) {
+      if (r < 0 || r >= H || c < 0 || c >= W) throw new Error(`6varChord OOB (${r},${c})`);
+      const cur = g[r][c];
+      if (cur !== ".") {
+        const same =
+          cur === val ||
+          (typeof cur === "object" && typeof val === "object" && cur.v === val.v && cur.s === val.s);
+        if (!same) throw new Error(`6varChord collision at (${r},${c})`);
+      }
+      g[r][c] = val;
+    }
+    function placeWire(r, c, dr, dc, blocks, v, s) {
+      const pr = -dc, pc = dr;
+      let er = r, ec = c, es = s;
+      for (let bi = 0; bi < blocks.length; bi++) {
+        if (bi > 0) { r += dr; c += dc; s = 1 - s; }
+        const b = blocks[bi];
+        if (b === "P") {
+          put(r, c, { v, s }); r += dr; c += dc; s = 1 - s;
+          put(r, c, { v, s }); er = r; ec = c; es = s; r += dr; c += dc;
+        } else if (b === "S") {
+          put(r, c, { v, s }); put(r + pr, c + pc, "M"); put(r - pr, c - pc, "M");
+          er = r; ec = c; es = s; r += dr; c += dc;
+        }
+      }
+      return [er, ec, es];
+    }
+    function placeTurn(tr, tc, inDr, inDc, outDr, outDc) {
+      put(tr + inDr, tc + inDc, "M");
+      put(tr - outDr, tc - outDc, "M");
+    }
+
+    const gateCoords = [[r0, c0], [rTop, cRight], [rBot, cRight], [rBot, cLeft], [rTop, cLeft]];
+    put(r0 + 1, c0 - 1, "M");
+    put(rBot - 1, cRight + 1, "M"); put(rBot + 1, cRight + 1, "M");
+    put(rTop - 1, cLeft - 1, "M"); put(rTop + 1, cLeft - 1, "M");
+    for (const [gr, gc, [ur, uc]] of [[rTop, cRight, [1, -1]], [rBot, cLeft, [-1, 1]]]) {
+      for (const dr of [-1, 1]) for (const dc of [-1, 1]) {
+        if (dr !== ur || dc !== uc) put(gr + dr, gc + dc, "M");
+      }
+    }
+
+    for (let dirIdx = 0; dirIdx < 4; dirIdx++) {
+      const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][dirIdx];
+      const ldr = -dc, ldc = dr, rdr = dc, rdc = -dr;
+      const d = [dyN, dxE, dyS, dxW][dirIdx];
+      const lSpan = [dxW, dyN, dxE, dyS][dirIdx];
+      const rSpan = [dxE, dyS, dxW, dyN][dirIdx];
+      const ps = (k, p, val) => put(r0 + k * dr + p * rdr, c0 + k * dc + p * rdc, val);
+      ps(d, -1, "M"); ps(d, 0, "M"); ps(d, 1, "M");
+      ps(d + 1, -1, "M"); ps(d + 1, 1, "M");
+      placeWire(r0 + dr, c0 + dc, dr, dc, "P".repeat((d - 1) / 3), dirIdx, sInit[dirIdx]);
+      ps(d - 1, 0, "M");
+      placeWire(r0 + d * dr + 2 * ldr, c0 + d * dc + 2 * ldc, ldr, ldc, "P".repeat((lSpan - 1) / 3), dirIdx, sInit[dirIdx]);
+      placeWire(r0 + d * dr + 2 * rdr, c0 + d * dc + 2 * rdc, rdr, rdc, "P".repeat((rSpan - 1) / 3), dirIdx, sInit[dirIdx]);
+    }
+
+    put(rTop - 1, cLeft, "M");  // Cap C4(N)
+    put(rBot + 1, cRight, "M"); // Cap C2(S)
+
+    // East x5: pitch=2 or off5
+    {
+      const s5 = sInit[5];
+      if (useEastPitch2) {
+        placeOuterPitch2(put, placeWire, placeTurn, rTop, cRight, rBot, cRight, 0, 1, 1, 0, 5, s5, rng() < 0.5);
+      } else {
+        const span = rBot - rTop - 1;
+        put(rTop, cRight + 1, { v: 5, s: s5 });
+        put(rTop, cRight + 3, { v: 5, s: 1 - s5 });
+        put(rTop, cRight + 4, { v: 5, s: s5 });
+        placeTurn(rTop, cRight + 5, 0, 1, 1, 0);
+        placeTurn(rBot, cRight + 5, 1, 0, 0, -1);
+        const [, , sm] = placeWire(rTop + 1, cRight + 5, 1, 0, pick(rng, blocks1Mod3(span)), 5, 1 - s5);
+        const s52 = 1 - sm;
+        put(rBot, cRight + 4, { v: 5, s: s52 });
+        put(rBot, cRight + 3, { v: 5, s: 1 - s52 });
+        put(rBot, cRight + 1, { v: 5, s: s52 });
+      }
+    }
+
+    // West roof-sharing pitch=1 pair: x7 (cLeft-8) literally touching x4 (cLeft-9)!
+    {
+      const s7 = sInit[7];
+      let cs = s7;
+      put(rBot, cLeft - 1, { v: 7, s: s7 });
+      put(rBot, cLeft - 3, { v: 7, s: 1 - s7 });
+      put(rBot, cLeft - 4, { v: 7, s: s7 });
+      placeTurn(rBot, cLeft - 5, 0, -1, -1, 0);
+      [, , cs] = placeWire(rBot - 1, cLeft - 5, -1, 0, "PS", 7, 1 - cs);
+      placeTurn(rBot - 5, cLeft - 5, -1, 0, 0, -1);
+      [, , cs] = placeWire(rBot - 5, cLeft - 6, 0, -1, "P", 7, 1 - cs);
+      put(rBot - 4, cLeft - 8, "M");
+      const pureLen = (rBot - 5) - rTop - 1;
+      [, , cs] = placeWire(rBot - 6, cLeft - 8, -1, 0, "P".repeat((pureLen + 1) / 3), 7, 1 - cs);
+      put(rTop - 1, cLeft - 8, "M");
+      [, , cs] = placeWire(rTop, cLeft - 7, 0, 1, "PP", 7, 1 - cs);
+      put(rTop, cLeft - 1, { v: 7, s: 1 - cs });
+
+      const s4 = sInit[4];
+      cs = s4;
+      put(rTop - 1, cRight, { v: 4, s: s4 });
+      put(rTop - 3, cRight, { v: 4, s: 1 - s4 });
+      put(rTop - 4, cRight, { v: 4, s: s4 });
+      placeTurn(rTop - 5, cRight, -1, 0, 0, -1);
+      const topSpan = cRight - (cLeft - 9) - 1;
+      [, , cs] = placeWire(rTop - 5, cRight - 1, 0, -1, "P".repeat((topSpan - 1) / 3) + "S", 4, 1 - cs);
+      placeTurn(rTop - 5, cLeft - 9, 0, -1, 1, 0);
+      const downSpan = (rBot + 5) - (rTop - 5) - 1;
+      [, , cs] = placeWire(rTop - 4, cLeft - 9, 1, 0, "P".repeat((downSpan + 1) / 3), 4, 1 - cs);
+      placeTurn(rBot + 5, cLeft - 9, 1, 0, 0, 1);
+      [, , cs] = placeWire(rBot + 5, cLeft - 8, 0, 1, "PPP", 4, 1 - cs);
+      placeTurn(rBot + 5, cLeft, 0, 1, -1, 0);
+      const s42 = 1 - cs;
+      put(rBot + 4, cLeft, { v: 4, s: s42 });
+      put(rBot + 3, cLeft, { v: 4, s: 1 - s42 });
+      put(rBot + 1, cLeft, { v: 4, s: s42 });
+    }
+
+    const placeDiag = (rSign, cSign, v, sDiag) => {
+      const L = (dr, dc, val) => put(r0 + rSign * dr, c0 + cSign * dc, val);
+      L(1, 1, { v, s: sDiag }); L(2, 2, { v, s: 1 - sDiag }); L(1, 3, "M"); L(2, 3, "M");
+      L(4, 2, { v, s: sDiag }); L(5, 2, { v, s: 1 - sDiag });
+      L(7, 2, "M"); L(6, 1, "M");
+      L(6, 3, { v, s: sDiag }); L(5, 3, "M"); L(7, 3, "M");
+      L(6, 5, { v, s: 1 - sDiag }); L(6, 6, { v, s: sDiag });
+      L(6, 8, "M"); L(5, 7, "M");
+      L(7, 7, { v, s: 1 - sDiag }); L(7, 6, "M"); L(7, 8, "M");
+      L(9, 7, "M"); L(8, 6, "M");
+      L(8, 8, { v, s: sDiag }); L(8, 9, { v, s: 1 - sDiag });
+      L(8, 11, { v, s: sDiag }); L(9, 12, { v, s: 1 - sDiag }); L(7, 11, "M"); L(7, 12, "M");
+    };
+    placeDiag(1, 1, 8, sInit[8]);
+    placeDiag(-1, -1, 9, sInit[9]);
+
+    const wirePitches = useEastPitch2 ? [1, 2] : [1];
+    return { H, W, g, gateCoords, wirePitches };
   }
 
   function generateRandomSATWeighted(rng, difficulty = "hard") {
@@ -1843,10 +2754,34 @@
 
   function buildWeightedBoardFromSAT(sat, rng, bump4N = false) {
     const { sInit, oFlip } = sat;
-    const dyN = 7, dyS = 7, dxW = 7, dxE = 7;
-    const padN = bump4N ? 12 : 9;
+
+    // Choose North x4 style ("off6", "pitch1" floor dip with dxW=4,dxE=13, or "pitch2step" wide stepped pitch=2)
+    // and West x7 style ("off5" or "pitch2" when oFlip[7] === 0)!
+    let northStyle = "off6";
+    let westStyle = "off5";
+    if (!bump4N) {
+      if (oFlip[7] === 0) {
+        // Normal / Hard: West x7 supports pitch=2; North x4 supports pitch=1 floor dip & stepped pitch=2!
+        const r = rng();
+        if (r < 0.45) { northStyle = "pitch1"; westStyle = "pitch2"; }
+        else if (r < 0.70) { northStyle = "pitch1"; westStyle = "off5"; }
+        else if (r < 0.88) { northStyle = "off6"; westStyle = "pitch2"; }
+        else { northStyle = "pitch2step"; westStyle = "off5"; }
+      } else {
+        // Evil (oFlip = {4:0, 5:1, 6:1, 7:1}): North x4 supports BOTH pitch=1 floor dip & stepped pitch=2!
+        const r = rng();
+        if (r < 0.45) northStyle = "pitch1";
+        else if (r < 0.85) northStyle = "pitch2step";
+        else northStyle = "off6";
+      }
+    }
+
+    const dyN = 7, dyS = 7;
+    const dxW = northStyle === "pitch1" ? 4 : 7;
+    const dxE = northStyle === "pitch1" ? 13 : 7;
+    const padN = bump4N ? 12 : northStyle === "pitch2step" ? 11 : 9;
     const padS = oFlip[6] ? 12 : 8;
-    const padW = oFlip[7] ? 12 : 8;
+    const padW = oFlip[7] ? 12 : westStyle === "pitch2" ? 5 : 8;
     const padE = 21;
 
     const r0 = padN + dyN;
@@ -1912,33 +2847,63 @@
     for (let dirIdx = 0; dirIdx < 4; dirIdx++) {
       const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][dirIdx];
       const ldr = -dc, ldc = dr, rdr = dc, rdc = -dr;
-      const d = 7, sr = r0 + d * dr, sc = c0 + d * dc;
+      const d = [dyN, dxE, dyS, dxW][dirIdx];
+      const lSpan = [dxW, dyN, dxE, dyS][dirIdx];
+      const rSpan = [dxE, dyS, dxW, dyN][dirIdx];
+      const sr = r0 + d * dr, sc = c0 + d * dc;
       placeSplitter(sr, sc, -dr, -dc);
-      placeWire(r0 + dr, c0 + dc, dr, dc, "PP", dirIdx, sInit[dirIdx]);
-      placeWire(sr + 2 * ldr, sc + 2 * ldc, ldr, ldc, "PP", dirIdx, sInit[dirIdx]);
-      placeWire(sr + 2 * rdr, sc + 2 * rdc, rdr, rdc, "PP", dirIdx, sInit[dirIdx]);
+      placeWire(r0 + dr, c0 + dc, dr, dc, "P".repeat((d - 1) / 3), dirIdx, sInit[dirIdx]);
+      placeWire(sr + 2 * ldr, sc + 2 * ldc, ldr, ldc, "P".repeat((lSpan - 1) / 3), dirIdx, sInit[dirIdx]);
+      placeWire(sr + 2 * rdr, sc + 2 * rdc, rdr, rdc, "P".repeat((rSpan - 1) / 3), dirIdx, sInit[dirIdx]);
     }
 
-    // North x4 uses "PP" legs (offset=6) or "PPP" legs (offset=9 when bumped for interior clicks)
+    const usedPitches = new Set();
+
+    // North x4: pitch=1 floor dip, wide stepped pitch=2, or "PP"/"PPP" straight legs!
     {
       const s4 = sInit[4], span = cRight - cLeft - 1;
-      const legB = bump4N ? "PPP" : "PP";
-      const off4 = bump4N ? 9 : 6;
-      const [, , es] = placeWire(rTop - 1, cLeft, -1, 0, legB, 4, s4);
-      placeTurn(rTop - off4, cLeft, -1, 0, 0, 1);
-      placeTurn(rTop - off4, cRight, 0, 1, 1, 0);
-      const [, , sm] = placeWire(rTop - off4, cLeft + 1, 0, 1, pick(rng, blocks1Mod3(span)), 4, 1 - es);
-      placeWire(rTop - (off4 - 1), cRight, 1, 0, legB, 4, 1 - sm);
+      if (northStyle === "pitch1") {
+        placeOuterPitch1Dip(put, placeWire, placeTurn, rTop, cLeft, rTop, cRight, -1, 0, 0, 1, dxW, 4, s4);
+        usedPitches.add(1);
+      } else if (northStyle === "pitch2step") {
+        // Starts at pitch=2 (rTop-2) from C4(N), steps up via "PP" -> "PP" -> "S" -> "P" -> "PP" into C1(N)
+        let curS = s4;
+        put(rTop - 1, cLeft, { v: 4, s: curS });
+        placeTurn(rTop - 2, cLeft, -1, 0, 0, 1);
+        [, , curS] = placeWire(rTop - 2, cLeft + 1, 0, 1, "SP", 4, 1 - curS);
+        placeTurn(rTop - 2, cLeft + 5, 0, 1, -1, 0);
+        [, , curS] = placeWire(rTop - 3, cLeft + 5, -1, 0, "PP", 4, 1 - curS);
+        placeTurn(rTop - 8, cLeft + 5, -1, 0, 0, 1);
+        [, , curS] = placeWire(rTop - 8, cLeft + 6, 0, 1, "PP", 4, 1 - curS);
+        placeTurn(rTop - 8, cLeft + 11, 0, 1, 1, 0);
+        [, , curS] = placeWire(rTop - 7, cLeft + 11, 1, 0, "S", 4, 1 - curS);
+        placeTurn(rTop - 6, cLeft + 11, 1, 0, 0, 1);
+        [, , curS] = placeWire(rTop - 6, cLeft + 12, 0, 1, "P", 4, 1 - curS);
+        placeTurn(rTop - 6, cRight, 0, 1, 1, 0);
+        placeWire(rTop - 5, cRight, 1, 0, "PP", 4, 1 - curS);
+        usedPitches.add(2);
+      } else {
+        const legB = bump4N ? "PPP" : "PP";
+        const off4 = bump4N ? 9 : 6;
+        const [, , es] = placeWire(rTop - 1, cLeft, -1, 0, legB, 4, s4);
+        placeTurn(rTop - off4, cLeft, -1, 0, 0, 1);
+        placeTurn(rTop - off4, cRight, 0, 1, 1, 0);
+        const [, , sm] = placeWire(rTop - off4, cLeft + 1, 0, 1, pick(rng, blocks1Mod3(span)), 4, 1 - es);
+        placeWire(rTop - (off4 - 1), cRight, 1, 0, legB, 4, 1 - sm);
+      }
     }
 
-    // South x6 and West x7 (straight or 2-step flip staircase)
+    // South x6 and West x7 (pitch=2, straight, or 2-step flip staircase)
     for (let [v, r1, c1, r2, c2, odr, odc, adr, adc] of [
       [6, rBot, cRight, rBot, cLeft, 1, 0, 0, -1],
       [7, rBot, cLeft, rTop, cLeft, 0, -1, -1, 0],
     ]) {
       const span = Math.abs(r2 - r1) + Math.abs(c2 - c1) - 1;
       let sStart = sInit[v];
-      if (oFlip[v] === 0) {
+      if (oFlip[v] === 0 && v === 7 && westStyle === "pitch2") {
+        placeOuterPitch2(put, placeWire, placeTurn, r1, c1, r2, c2, odr, odc, adr, adc, v, sStart, rng() < 0.5);
+        usedPitches.add(2);
+      } else if (oFlip[v] === 0) {
         const mb = pick(rng, blocks1Mod3(span));
         put(r1 + odr, c1 + odc, { v, s: sStart });
         put(r1 + 3 * odr, c1 + 3 * odc, { v, s: 1 - sStart });
@@ -2000,11 +2965,11 @@
     // Exact 17-cell pure-P horizontal return into C2(E) (blocks1Mod3 only targets 1 mod 3!)
     placeWire(rBot, cTurn - 1, 0, -1, "PPPPPP", 5, 1 - esV);
 
-    return { H, W, g, gateCoords };
+    return { H, W, g, gateCoords, wirePitches: Array.from(usedPitches).sort((a, b) => a - b) };
   }
 
   function orientBoard(raw, flipH, flipV) {
-    let { H, W, g, gateCoords } = raw;
+    let { H, W, g, gateCoords, wirePitches = [] } = raw;
     // Transpose tall boards so every generated board is landscape (rows <= cols)
     if (H > W) {
       const ng = Array.from({ length: W }, (_, r) =>
@@ -2021,7 +2986,7 @@
       for (let c = 0; c < W; c++) fg[mapR(r)][mapC(c)] = g[r][c];
     }
     const fGates = gateCoords.map(([gr, gc]) => [mapR(gr), mapC(gc)]);
-    return { H, W, g: fg, gateCoords: fGates };
+    return { H, W, g: fg, gateCoords: fGates, wirePitches };
   }
 
   function getTargetBoardSize(difficulty = "hard", gateMode = "5") {
@@ -2034,26 +2999,26 @@
         ? gateMode
         : "5";
     if (gm === "4") {
-      if (diff === "normal") return { rows: 23, cols: 30 };
-      if (diff === "hard") return { rows: 35, cols: 39 };
-      return { rows: 36, cols: 44 };
+      if (diff === "normal") return { rows: 27, cols: 30 };
+      if (diff === "hard") return { rows: 36, cols: 40 };
+      return { rows: 36, cols: 45 };
     }
     if (gm === "6") {
-      if (diff === "normal") return { rows: 29, cols: 45 };
-      if (diff === "hard") return { rows: 34, cols: 45 };
+      if (diff === "normal") return { rows: 34, cols: 45 };
+      if (diff === "hard") return { rows: 37, cols: 45 };
       return { rows: 41, cols: 45 };
     }
     if (gm === "weighted") {
-      if (diff === "evil") return { rows: 37, cols: 49 };
-      return { rows: 37, cols: 45 };
+      if (diff === "evil") return { rows: 38, cols: 51 };
+      return { rows: 38, cols: 48 };
     }
     if (gm === "mixed") {
-      if (diff === "normal") return { rows: 26, cols: 36 };
-      if (diff === "hard") return { rows: 35, cols: 39 };
+      if (diff === "normal") return { rows: 29, cols: 36 };
+      if (diff === "hard") return { rows: 37, cols: 43 };
       return { rows: 41, cols: 46 };
     }
-    if (diff === "normal") return { rows: 26, cols: 36 };
-    if (diff === "hard") return { rows: 30, cols: 35 };
+    if (diff === "normal") return { rows: 29, cols: 36 };
+    if (diff === "hard") return { rows: 37, cols: 43 };
     return { rows: 38, cols: 46 };
   }
 
@@ -2108,7 +3073,10 @@
   // Returns up to maxResults valid (rot, flipH, flipV, offR, offC) embeddings of rawBoard inside
   // targetH x targetW such that startCell [sr, sc] lands in a proven 100%-openable 0-cell (or outer moat)!
   function findEmbeddingsForStartCell(raw, targetH, targetW, startCell, sol, rng, maxResults = 8) {
-    const ok0 = sol ? computeOkZeroMask(raw, sol) : null;
+    const [cr, cc] = startCell;
+    // Fast-path: border clicks (within the 2-cell outer moat) always land outside the tight circuit box!
+    const isBorderClick = cr < 2 || cr >= targetH - 2 || cc < 2 || cc >= targetW - 2;
+    const ok0 = sol && !isBorderClick ? computeOkZeroMask(raw, sol) : null;
     // Build trimmed tight box of rawBoard, and test both (0 deg) and (90 deg transposed) orientations!
     function extractTight(src) {
       const { H, W, g, gateCoords } = src;
@@ -2154,7 +3122,6 @@
         : null,
     };
 
-    const [cr, cc] = startCell;
     const tier1 = []; // Single-click ok0 0-cell (opens 100% alone!)
     const tier2 = []; // Interior 0-cell cavity (3x3 empty) + outer moat corner
     const tier3 = []; // Any safe '.' cell (1x1 non-wire/non-wall) + outer moat corner
@@ -2242,6 +3209,7 @@
         g: fg,
         gateCoords: fGates,
         extraStartCells,
+        wirePitches: raw.wirePitches || [],
       };
     });
   }
@@ -2652,25 +3620,31 @@
         chosenMode =
           diff === "evil" ? pick(rng, ["4", "5", "6"]) : pick(rng, ["4", "5"]);
       }
-      // On 4-var Hard, mix Chorded Parallel-Wire (#5, 100% bidirectional!) with compact asymmetric 4-var!
-      const useChord = chosenMode === "4" && diff === "hard" && rng() < 0.5;
+      // On Hard, mix Roof-Sharing Parallel-Chord circuits (pitch=1 touching & pitch=2) with compact asymmetric circuits!
+      const use4Chord = chosenMode === "4" && diff === "hard" && rng() < 0.5;
+      const use5Chord = chosenMode === "5" && diff === "hard" && rng() < 0.45;
+      const use6Chord = chosenMode === "6" && diff === "hard" && rng() < 0.45;
       const chordAllowFlip = true;
 
       // Stage 1: Generate a random SAT problem at the requested difficulty & topology
       let sat;
-      if (chosenMode === "6") sat = generateRandomSAT6Var(rng, diff);
+      if (use6Chord) sat = generateRandomSAT6VarChord(rng, diff);
+      else if (chosenMode === "6") sat = generateRandomSAT6Var(rng, diff);
       else if (chosenMode === "weighted") sat = generateRandomSATWeighted(rng, diff);
+      else if (use5Chord) sat = generateRandomSAT5VarChord(rng, diff);
       else if (chosenMode === "5") sat = generateRandomSAT5Var(rng, diff);
-      else if (useChord) sat = generateRandomSATChord(rng, diff, chordAllowFlip);
+      else if (use4Chord) sat = generateRandomSATChord(rng, diff, chordAllowFlip);
       else sat = generateRandomSAT(rng, diff);
       const numVars = sat.numVars || 8;
 
       // Stage 2: Compile the SAT problem into a compact asymmetric Minesweeper board (no unnecessary bloat!)
       let rawBoard;
-      if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, false);
+      if (use6Chord) rawBoard = build6VarChordBoardFromSAT(sat, rng);
+      else if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, false);
       else if (chosenMode === "weighted") rawBoard = buildWeightedBoardFromSAT(sat, rng, false);
+      else if (use5Chord) rawBoard = build5VarChordBoardFromSAT(sat, rng);
       else if (chosenMode === "5") rawBoard = build5VarBoardFromSAT(sat, rng, false);
-      else if (useChord) rawBoard = buildChordParallelBoardFromSAT(sat, rng);
+      else if (use4Chord) rawBoard = buildChordParallelBoardFromSAT(sat, rng);
       else rawBoard = buildBoardFromSAT(sat, rng, false);
 
       let candidates;
@@ -2874,6 +3848,7 @@
         seed,
         difficulty: diff,
         circuitKind: sat.circuitKind,
+        wirePitches: Array.isArray(board.wirePitches) ? board.wirePitches : [],
         maxGateDeg,
         title: `Random SAT Minesweeper (${diff}, max ${maxGateDeg}-var gates) #${seed}`,
         rows: H,
