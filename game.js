@@ -1164,12 +1164,10 @@
             const isExploded = exploded && exploded[0] === r && exploded[1] === c;
             if (isExploded) {
               el.classList.add("mine-exploded");
-              el.textContent = "✹";
             } else if (displayMines[r][c] === 1 && !flagged[r][c]) {
               el.classList.add("mine-revealed");
-              el.textContent = "•";
             } else if (displayMines[r][c] === 0 && flagged[r][c]) {
-              el.classList.add("covered", "wrong-flag");
+              el.classList.add("wrong-flag");
             } else {
               el.classList.add("covered");
               if (flagged[r][c]) el.classList.add("flagged");
@@ -1247,7 +1245,7 @@
       }
     }
 
-    // Win / loss banner
+    // Win banner only (on loss, reveal mines silently like classic Minesweeper)
     if (status === "won") {
       const nVars = Array.isArray(P.activeVars) ? P.activeVars.length : 8;
       bannerEl.className = "banner win";
@@ -1255,21 +1253,6 @@
         ? `Solved! You cracked this ${nVars}-variable SAT Minesweeper in ${timerEl.textContent}!`
         : `Solved! You cleared this ${ROWS}×${COLS} ${currentLevelLabel} board in ${timerEl.textContent}!`;
       if (btnBannerUndo) btnBannerUndo.classList.add("hidden");
-    } else if (status === "lost") {
-      bannerEl.className = "banner loss";
-      if (IS_DEV_MODE) {
-        statusTextEl.textContent =
-          lossReason === "guess"
-            ? "Bad luck — that was a guess! A valid mine placement consistent with your clues puts a mine there (shown). Undo to keep solving without guessing."
-            : "Boom — you hit a mine! You can undo that click or start a new puzzle.";
-        if (btnBannerUndo) btnBannerUndo.classList.remove("hidden");
-      } else {
-        statusTextEl.textContent =
-          lossReason === "guess"
-            ? "Bad luck — that was a guess! A valid mine placement consistent with your clues puts a mine there (shown)."
-            : "Boom — you hit a mine! Start a new puzzle to play again.";
-        if (btnBannerUndo) btnBannerUndo.classList.add("hidden");
-      }
     } else {
       bannerEl.className = "banner hidden";
       if (btnBannerUndo) btnBannerUndo.classList.add("hidden");

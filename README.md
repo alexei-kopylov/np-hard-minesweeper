@@ -1,32 +1,21 @@
 # NP-Hard Minesweeper
 
-A no-guess, globally coupled Minesweeper puzzle game built in pure HTML, CSS, and JavaScript. Every generated board has a **unique logical solution** that can be solved strictly from your first click—no guessing required, and guessing after the first move is punished.
+A no-guess, hard Minesweeper. In this game, you start with a **Guardian Angel** who ensures your first click is safe and the entire board is solvable with pure logic from that single click. After the first click, however, the angel leaves you to the **Devil**—and anything that can go wrong *will* go wrong. Be warned: these puzzles cannot be solved by local pattern recognition alone. They can be hard. In fact, **NP-hard**.
 
 ## Play Online
 
 Play directly in your browser on GitHub Pages:
 
-- **Play Game:** [https://alexei-kopylov.github.io/np-hard-minesweeper/](https://alexei-kopylov.github.io/np-hard-minesweeper/)
-- **Developer Mode:** [https://alexei-kopylov.github.io/np-hard-minesweeper/dev.html](https://alexei-kopylov.github.io/np-hard-minesweeper/dev.html)
+- [https://alexei-kopylov.github.io/np-hard-minesweeper/](https://alexei-kopylov.github.io/np-hard-minesweeper/)
 
 ## Features
 
-- **Guardian Angel (default ON):** Your first click always opens a `0` and the entire board is guaranteed solvable with pure logic from that single click.
-- **Devil (default ON):** Bad luck after the first move—if any square you open could legally contain a mine given your revealed clues and total mine count, it will be a mine and a consistent mine layout is shown.
-- **Three Difficulty Levels:**
-  - **Easy** (`16 × 26`)
-  - **Normal** (`18 × 29`)
-  - **Hard** (`20 × 30`)
-- **Sweep & Notes Modes:** Switch between **Sweep** (reveal/flag) and **Notes** (zero-risk `?`, flags, and color-coded letter marks `a/A`–`z/Z` for tracking coupled deductions).
-- **Quality-of-Life Controls & Options Menu:**
-  - Double-click a full clue (`n` covered neighbors) to flag all of them.
-  - Double-click a satisfied clue to reveal all unflagged neighbors.
-  - Click and hold any clue to display `clue − adjacent flags` across the board (flagged cells dim).
-  - `Alt/Option + Click` on a letter-marked square acts on all squares with the same letter.
-  - One-click **Reveal All Unflagged** button once all mines are flagged.
-  - Unlimited **Undo / Redo** history (fatal clicks cannot be undone in Normal mode).
-  - All rules and helper behaviors are configurable in the **Options** menu.
-- **Developer Mode (`dev.html`):** Includes a full SAT circuit inspector, **Circuit X-Ray** overlay, **Resolve Trivial**, topology selector (`4-var`, `5-var`, `6-var`, `Weighted 2x`, `Mixed`), detailed puzzle properties, and **Undo Fatal Click**.
+To help you tackle hard, non-local deductions, the board comes with built-in solving aids:
+
+- **Dimmed clues & double-click shortcuts:** Clues that already have enough adjacent flags are dimmed. You can double-click a satisfied clue to reveal all of its unflagged neighbors (careful—you may lose if your flags are wrong!). You can also double-click any clue `n` that has exactly `n` covered neighbors to flag all of them at once (this is always safe).
+- **Hold to see remaining mines:** Press and hold any clue to temporarily dim flagged cells and see how many extra flags each clue still needs.
+- **Notes mode & letter marking:** You may want to put notes on cells. Switch to **Notes** mode (or press any letter), then left- or right-click to place lowercase or uppercase letters.
+- **Batch actions:** You can apply any action to *all* cells carrying the same letter mark by holding `Alt/Option` while clicking. For example, you can flag or reveal every cell marked `a` by `Alt`-clicking any one of them. Similarly, in **Notes** mode, you can replace every `a` with `b` (or clear them all) in a single click.
 
 ## Controls
 
@@ -44,7 +33,7 @@ Play directly in your browser on GitHub Pages:
 
 ## Run Locally
 
-No build step or dependencies required—open `index.html` directly in any modern browser, or start a local static server:
+Built in pure HTML, CSS, and JavaScript with no build step or dependencies—open `index.html` directly in any modern browser, or start a local static server:
 
 ```bash
 python3 -m http.server 8000
@@ -55,7 +44,7 @@ Then open [http://localhost:8000](http://localhost:8000) (or [http://localhost:8
 ## Project Files
 
 - `index.html` — Normal player mode
-- `dev.html` — Developer mode with SAT circuit inspector
+- `dev.html` — Developer mode: peek under the hood with a SAT circuit inspector, **Circuit X-Ray**, **Resolve Trivial**, topology controls, and **Undo Fatal Click**
 - `generator.js` — Client-side puzzle generator, exact cell-level uniqueness verifier, and Devil anti-guess solver
 - `game.js` — Game logic, Sweep/Notes controls, and Options menu
 - `style.css` — Classic Minesweeper UI styling
