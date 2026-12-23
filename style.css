@@ -185,6 +185,16 @@ body {
   color: #006400;
 }
 
+.btn-diff.active {
+  background: #d8edd8;
+  color: #004d00;
+  box-shadow: inset 0 0 0 1px #006400, 1px 1px 0 #000000;
+}
+
+.btn-diff.active:hover:not(:disabled) {
+  background: #c7e6c7;
+}
+
 .btn-link {
   display: inline-flex;
   align-items: center;

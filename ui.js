@@ -27,7 +27,7 @@
         </button>`
       : "";
 
-    const diffSelectHtml = isDev
+    const newGameControlsHtml = isDev
       ? `
         <select id="difficulty-select" class="select-ctrl" aria-label="Puzzle difficulty" title="Difficulty for New Puzzle: Normal (no extra filters), Hard (0 pairwise 2-gate shortcuts), Evil (depth-2: 0 pairwise &amp; 0 single-var lookahead)">
           <option value="normal">Normal</option>
@@ -40,17 +40,20 @@
           <option value="6">6-var Gates</option>
           <option value="weighted">Weighted (2x)</option>
           <option value="mixed">Mixed (4–6)</option>
-        </select>`
+        </select>
+        <button id="btn-new-puzzle" class="btn btn-new" title="Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board">
+          New Puzzle
+        </button>`
       : `
-        <select id="difficulty-select" class="select-ctrl" aria-label="Difficulty" title="Choose board size and difficulty: Easy, Normal, or Hard">
-          <option value="easy">Easy</option>
-          <option value="normal" selected>Normal</option>
-          <option value="hard">Hard</option>
-        </select>`;
-
-    const newPuzzleTitle = isDev
-      ? `Generate a fresh random SAT problem and compile it into a verified single-click Minesweeper board`
-      : `Start a new puzzle`;
+        <button id="btn-diff-easy" class="btn btn-new btn-diff" type="button" data-diff="easy" title="Start a new Easy puzzle (16×26)">
+          Easy
+        </button>
+        <button id="btn-diff-normal" class="btn btn-new btn-diff active" type="button" data-diff="normal" title="Start a new Normal puzzle (18×29)">
+          Normal
+        </button>
+        <button id="btn-diff-hard" class="btn btn-new btn-diff" type="button" data-diff="hard" title="Start a new Hard puzzle (20×30)">
+          Hard
+        </button>`;
 
     const xrayGroupHtml = isDev
       ? `
@@ -137,10 +140,7 @@
         </button>
         <button id="btn-redo" class="btn" disabled title="Redo last undone move (Cmd/Ctrl+Shift+Z or Cmd/Ctrl+Y)">
           Redo
-        </button>${diffSelectHtml}
-        <button id="btn-new-puzzle" class="btn btn-new" title="${newPuzzleTitle}">
-          New Puzzle
-        </button>
+        </button>${newGameControlsHtml}
         <button id="btn-options" class="btn" type="button" title="Game rules and control options">
           Options
         </button>

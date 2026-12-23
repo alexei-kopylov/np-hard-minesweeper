@@ -189,6 +189,12 @@
   const difficultySelect = document.getElementById("difficulty-select");
   const gateModeSelect = document.getElementById("gate-mode-select");
   const btnNewPuzzle = document.getElementById("btn-new-puzzle");
+  const diffButtons = {
+    easy: document.getElementById("btn-diff-easy"),
+    normal: document.getElementById("btn-diff-normal"),
+    hard: document.getElementById("btn-diff-hard"),
+  };
+  let selectedNormalDiff = "normal";
   const chkXray = document.getElementById("chk-xray");
   const circuitCardEl = document.getElementById("circuit-card");
   const gateListEl = document.getElementById("gate-list");
@@ -197,19 +203,22 @@
 
   const cellEls = [];
 
+  function syncDiffButtons() {
+    for (const [key, btn] of Object.entries(diffButtons)) {
+      if (btn) btn.classList.toggle("active", key === selectedNormalDiff);
+    }
+  }
+
   function getSelectedGeneratorOptions() {
-    const rawDiff = difficultySelect
-      ? difficultySelect.value
-      : IS_DEV_MODE
-      ? "hard"
-      : "normal";
     if (!IS_DEV_MODE) {
+      const rawDiff = difficultySelect ? difficultySelect.value : selectedNormalDiff;
       const difficulty =
         rawDiff === "easy" ? "normal" : rawDiff === "hard" ? "evil" : "hard";
       const uiLabel =
         rawDiff === "easy" ? "Easy" : rawDiff === "hard" ? "Hard" : "Normal";
       return { difficulty, gateMode: "auto", uiLevel: rawDiff, uiLabel };
     }
+    const rawDiff = difficultySelect ? difficultySelect.value : "hard";
     const difficulty =
       rawDiff === "normal" || rawDiff === "evil" ? rawDiff : "hard";
     const gateMode = gateModeSelect ? gateModeSelect.value : "5";
@@ -1455,6 +1464,29 @@
       performRevealCells(targets);
     });
   }
+  for (const [diffKey, btn] of Object.entries(diffButtons)) {
+    if (!btn) continue;
+    btn.addEventListener("click", () => {
+      const label = diffKey.charAt(0).toUpperCase() + diffKey.slice(1);
+      const apply = () => {
+        selectedNormalDiff = diffKey;
+        syncDiffButtons();
+        startNewPuzzle();
+      };
+      if (history.length > 0 && status === "playing") {
+        openConfirmModal(
+          `Start a new ${label} puzzle?`,
+          "Your current progress will be replaced by a new puzzle.",
+          `New ${label}`,
+          apply
+        );
+      } else {
+        apply();
+      }
+    });
+  }
+  syncDiffButtons();
+
   if (btnNewPuzzle) {
     btnNewPuzzle.addEventListener("click", () => {
       if (history.length > 0 && status === "playing") {
