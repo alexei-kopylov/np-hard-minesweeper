@@ -185,6 +185,13 @@ body {
   color: #006400;
 }
 
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  color: #000000;
+}
+
 .select-ctrl {
   background: #ffffff;
   color: #000000;

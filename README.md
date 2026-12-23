@@ -45,6 +45,7 @@ Then open [http://localhost:8000](http://localhost:8000) (or [http://localhost:8
 
 - `index.html` — Normal player mode
 - `dev.html` — Developer mode: peek under the hood with a SAT circuit inspector, **Circuit X-Ray**, **Resolve Trivial**, topology controls, and **Undo Fatal Click**
+- `ui.js` — Shared UI layout and Options menu rendered by both `index.html` and `dev.html`
 - `generator.js` — Client-side puzzle generator, exact cell-level uniqueness verifier, and Devil anti-guess solver
 - `game.js` — Game logic, Sweep/Notes controls, and Options menu
 - `style.css` — Classic Minesweeper UI styling
