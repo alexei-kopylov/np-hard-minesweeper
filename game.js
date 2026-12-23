@@ -29,11 +29,22 @@
     return `x${v}`;
   }
 
+  const IS_DEV_MODE =
+    window.APP_MODE === "dev" ||
+    (typeof document !== "undefined" &&
+      document.body &&
+      document.body.dataset &&
+      document.body.dataset.mode === "dev") ||
+    (typeof document !== "undefined" &&
+      (!document.body || !document.body.dataset || !document.body.dataset.mode) &&
+      !!document.getElementById("chk-xray"));
+
   let gateMap = new Map();
   let insulationSet = new Set();
   let clutterSet = new Set();
   let ineqMetaMap = {};
   let awaitingFirstClick = false;
+  let currentLevelLabel = IS_DEV_MODE ? "Hard" : "Normal";
 
   function syncPuzzleDerived() {
     ROWS = P.rows;
@@ -60,6 +71,8 @@
   let pendingConfirmAction = null;
   let status = "playing"; // "playing" | "won" | "lost"
   let exploded = null; // [r, c] | null
+  let lossMines = null; // counterexample mine layout shown on loss
+  let lossReason = null; // "mine" | "guess" | null
   let mode = "play"; // "play" | "safe"
   let xray = false;
   let showRemainingClues = false;
@@ -85,6 +98,50 @@
     return `hsl(${Math.round(hue)}, 75%, 36%)`;
   }
 
+  const OPTIONS_STORAGE_KEY = "evilminesweeper_options_v1";
+  const DEFAULT_OPTIONS = {
+    guardianAngel: true,
+    devil: true,
+    dimClues: true,
+    chordReveal: true,
+    chordRevealSafe: false,
+    chordFlag: true,
+    holdRemaining: true,
+    altBatch: true,
+    altBatchConfirm: true,
+    showRevealAll: true,
+    highlightConflicts: true,
+  };
+
+  function loadOptions() {
+    const out = { ...DEFAULT_OPTIONS };
+    try {
+      const raw = typeof localStorage !== "undefined" && localStorage.getItem(OPTIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        for (const k of Object.keys(DEFAULT_OPTIONS)) {
+          if (typeof parsed[k] === "boolean") out[k] = parsed[k];
+        }
+      }
+    } catch (_e) {
+      // ignore storage errors
+    }
+    return out;
+  }
+
+  function saveOptions() {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(options));
+      }
+    } catch (_e) {
+      // ignore storage errors
+    }
+  }
+
+  let options = loadOptions();
+  let optionsModalOpen = false;
+
   // DOM refs
   const boardEl = document.getElementById("board");
   const minesLeftEl = document.getElementById("mines-left");
@@ -98,6 +155,26 @@
   const hypBrushesEl = document.getElementById("hyp-brushes");
   const hypHintEl = document.getElementById("hyp-hint");
   const hypSummaryEl = document.getElementById("hyp-summary");
+  const btnRevealAll = document.getElementById("btn-reveal-all");
+  const btnOptions = document.getElementById("btn-options");
+  const optionsModalEl = document.getElementById("options-modal");
+  const btnOptionsClose = document.getElementById("options-close");
+  const btnOptionsReset = document.getElementById("options-reset");
+  const optEls = {
+    guardianAngel: document.getElementById("opt-guardian-angel"),
+    devil: document.getElementById("opt-devil"),
+    dimClues: document.getElementById("opt-dim-clues"),
+    chordReveal: document.getElementById("opt-chord-reveal"),
+    chordRevealSafe: document.getElementById("opt-chord-reveal-safe"),
+    chordFlag: document.getElementById("opt-chord-flag"),
+    holdRemaining: document.getElementById("opt-hold-remaining"),
+    altBatch: document.getElementById("opt-alt-batch"),
+    altBatchConfirm: document.getElementById("opt-alt-batch-confirm"),
+    showRevealAll: document.getElementById("opt-show-reveal-all"),
+    highlightConflicts: document.getElementById("opt-highlight-conflicts"),
+  };
+  const optChordRevealSafeRow = document.getElementById("opt-chord-reveal-safe-row");
+  const optAltBatchConfirmRow = document.getElementById("opt-alt-batch-confirm-row");
   const confirmModalEl = document.getElementById("confirm-modal");
   const confirmTitleEl = document.getElementById("confirm-title");
   const confirmMessageEl = document.getElementById("confirm-message");
@@ -109,7 +186,6 @@
   const btnClearHyp = document.getElementById("btn-clear-hyp");
   const btnUndo = document.getElementById("btn-undo");
   const btnRedo = document.getElementById("btn-redo");
-  const btnReset = document.getElementById("btn-reset");
   const difficultySelect = document.getElementById("difficulty-select");
   const gateModeSelect = document.getElementById("gate-mode-select");
   const btnNewPuzzle = document.getElementById("btn-new-puzzle");
@@ -120,6 +196,26 @@
   const varLegendEl = document.getElementById("var-legend");
 
   const cellEls = [];
+
+  function getSelectedGeneratorOptions() {
+    const rawDiff = difficultySelect
+      ? difficultySelect.value
+      : IS_DEV_MODE
+      ? "hard"
+      : "normal";
+    if (!IS_DEV_MODE) {
+      const difficulty =
+        rawDiff === "easy" ? "normal" : rawDiff === "hard" ? "evil" : "hard";
+      const uiLabel =
+        rawDiff === "easy" ? "Easy" : rawDiff === "hard" ? "Hard" : "Normal";
+      return { difficulty, gateMode: "auto", uiLevel: rawDiff, uiLabel };
+    }
+    const difficulty =
+      rawDiff === "normal" || rawDiff === "evil" ? rawDiff : "hard";
+    const gateMode = gateModeSelect ? gateModeSelect.value : "5";
+    const uiLabel = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
+    return { difficulty, gateMode, uiLevel: difficulty, uiLabel };
+  }
 
   function neighbors(r, c) {
     const out = [];
@@ -147,6 +243,8 @@
       hyp: cloneGrid(hyp),
       status,
       exploded: exploded ? exploded.slice() : null,
+      lossMines: lossMines ? cloneGrid(lossMines) : null,
+      lossReason,
     };
   }
 
@@ -156,6 +254,8 @@
     hyp = snap.hyp;
     status = snap.status;
     exploded = snap.exploded;
+    lossMines = snap.lossMines ? cloneGrid(snap.lossMines) : null;
+    lossReason = snap.lossReason || null;
     if (status === "playing") {
       if (startTime !== null && timerId === null) {
         startTime = Date.now() - elapsedSec * 1000;
@@ -173,9 +273,6 @@
   function pushHistory() {
     clearSafeModeNotice();
     history.push(snapshotState());
-    if (history.length > 200) {
-      history.shift();
-    }
     redoStack = [];
   }
 
@@ -230,12 +327,45 @@
     hyp = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
     status = "playing";
     exploded = null;
+    lossMines = null;
+    lossReason = null;
     history = [];
     redoStack = [];
     startTime = null;
     elapsedSec = 0;
     renderTimer();
     renderAll();
+  }
+
+  function syncOptionsUI() {
+    for (const [k, el] of Object.entries(optEls)) {
+      if (el) el.checked = !!options[k];
+    }
+    if (optEls.chordRevealSafe) {
+      optEls.chordRevealSafe.disabled = !options.chordReveal;
+    }
+    if (optChordRevealSafeRow) {
+      optChordRevealSafeRow.classList.toggle("option-disabled", !options.chordReveal);
+    }
+    if (optEls.altBatchConfirm) {
+      optEls.altBatchConfirm.disabled = !options.altBatch;
+    }
+    if (optAltBatchConfirmRow) {
+      optAltBatchConfirmRow.classList.toggle("option-disabled", !options.altBatch);
+    }
+  }
+
+  function openOptionsModal() {
+    if (!optionsModalEl) return;
+    syncOptionsUI();
+    optionsModalOpen = true;
+    optionsModalEl.classList.remove("hidden");
+    if (btnOptionsClose) btnOptionsClose.focus();
+  }
+
+  function closeOptionsModal() {
+    optionsModalOpen = false;
+    if (optionsModalEl) optionsModalEl.classList.add("hidden");
   }
 
   function closeConfirmModal() {
@@ -284,7 +414,7 @@
           renderModeBar();
         });
         el.addEventListener("mousedown", (e) => {
-          if (e.button === 0 && revealed[r][c] && P.numbers[r][c] > 0) {
+          if (options.holdRemaining && e.button === 0 && revealed[r][c] && P.numbers[r][c] > 0) {
             if (!showRemainingClues && remainingCluesTimer === null) {
               remainingCluesTimer = setTimeout(() => {
                 remainingCluesTimer = null;
@@ -312,18 +442,36 @@
       cellEls.push(rowEls);
     }
 
-    // Populate circuit inspector metadata
+    // Populate metadata (player-facing in Normal mode, full SAT inspector in Developer mode)
+    const subtitleEl = document.getElementById("subtitle");
+    const factsGridEl = document.getElementById("facts-grid");
+    const factsMinesEl = document.getElementById("facts-mines");
+
+    if (!IS_DEV_MODE) {
+      if (awaitingFirstClick) {
+        if (subtitleEl) {
+          subtitleEl.textContent = `${currentLevelLabel} · ${ROWS}×${COLS} · Click any square to start`;
+        }
+        if (factsGridEl) factsGridEl.textContent = `${ROWS} × ${COLS}`;
+        if (factsMinesEl) factsMinesEl.textContent = "—";
+        return;
+      }
+      if (subtitleEl) {
+        subtitleEl.textContent = `${currentLevelLabel} · ${ROWS}×${COLS} · ${TOTAL_MINES} mines`;
+      }
+      if (factsGridEl) factsGridEl.textContent = `${ROWS} × ${COLS}`;
+      if (factsMinesEl) factsMinesEl.textContent = String(TOTAL_MINES);
+      return;
+    }
+
     const activeVars = Array.isArray(P.activeVars) ? P.activeVars : [0, 1, 2, 3, 4, 5, 6, 7];
     const localSols = P.localSolutionsCount != null ? P.localSolutionsCount : 2;
     const diffRaw = P.difficulty || (difficultySelect ? difficultySelect.value : "hard");
     const diffLabel = diffRaw.charAt(0).toUpperCase() + diffRaw.slice(1);
     const circuitDescEl = document.getElementById("circuit-desc");
-    const subtitleEl = document.getElementById("subtitle");
     const factsSeedEl = document.getElementById("facts-seed");
     const factsSatEl = document.getElementById("facts-sat");
-    const factsGridEl = document.getElementById("facts-grid");
     const factsStartEl = document.getElementById("facts-start");
-    const factsMinesEl = document.getElementById("facts-mines");
     const factsWiresEl = document.getElementById("facts-wires");
     const factsDiffEl = document.getElementById("facts-diff");
     const howGlobalEl = document.getElementById("how-global-counts");
@@ -331,9 +479,9 @@
     if (awaitingFirstClick) {
       const gmLabel = gateModeSelect ? gateModeSelect.options[gateModeSelect.selectedIndex]?.text || "" : "";
       if (circuitDescEl) circuitDescEl.textContent = "Click any square on the board to generate a verified SAT circuit.";
-      gateListEl.innerHTML = "";
-      globalEqEl.textContent = "";
-      varLegendEl.innerHTML = "";
+      if (gateListEl) gateListEl.innerHTML = "";
+      if (globalEqEl) globalEqEl.textContent = "";
+      if (varLegendEl) varLegendEl.innerHTML = "";
       if (subtitleEl) {
         subtitleEl.textContent = `${diffLabel}${gmLabel ? ` · ${gmLabel}` : ""} · ${ROWS}×${COLS} · Click ANY square to generate a verified no-guess SAT puzzle`;
       }
@@ -353,18 +501,22 @@
     if (circuitDescEl) {
       circuitDescEl.textContent = `${P.gates.length} openable exact-cardinality SAT gates over ${activeVars.length} variables (${diffLabel}):`;
     }
-    gateListEl.innerHTML = "";
-    for (const g of P.gates) {
-      const li = document.createElement("li");
-      const clueTag = g.clue != null ? ` [clue ${g.clue}]` : "";
-      li.textContent = `${g.name} (${g.r},${g.c})${clueTag}: ${g.expr}`;
-      gateListEl.appendChild(li);
+    if (gateListEl) {
+      gateListEl.innerHTML = "";
+      for (const g of P.gates) {
+        const li = document.createElement("li");
+        const clueTag = g.clue != null ? ` [clue ${g.clue}]` : "";
+        li.textContent = `${g.name} (${g.r},${g.c})${clueTag}: ${g.expr}`;
+        gateListEl.appendChild(li);
+      }
     }
     const ineqList = Array.isArray(P.ineqGadgets) ? P.ineqGadgets : [];
-    for (const ig of ineqList) {
-      const li = document.createElement("li");
-      li.textContent = `Ineq #${ig.id + 1} (${ig.corner}): >=${ig.minMines} mine (unique at ${ig.minMines}, alt ${ig.altMines})`;
-      gateListEl.appendChild(li);
+    if (gateListEl) {
+      for (const ig of ineqList) {
+        const li = document.createElement("li");
+        li.textContent = `Ineq #${ig.id + 1} (${ig.corner}): >=${ig.minMines} mine (unique at ${ig.minMines}, alt ${ig.altMines})`;
+        gateListEl.appendChild(li);
+      }
     }
     const terms = [];
     P.globalConstraint.coeffs.forEach((coef, i) => {
@@ -378,28 +530,32 @@
       ineqList.length > 0
         ? ` + ${ineqList.length} corner ineq (>=${P.ineqMinMines}, unique at ${P.ineqMinMines})`
         : "";
-    if (localSols === 1 && ineqList.length === 0) {
-      globalEqEl.textContent = `Pure SAT: unique local solution (global mine count = ${P.globalConstraint.target}, not even required!).`;
-    } else if (localSols === 1) {
-      globalEqEl.textContent = `Pure SAT + Corner Inequality: SAT forces corner <= ${P.ineqMinMines}, corner forces >= ${P.ineqMinMines} (total = ${P.globalConstraint.target}).`;
-    } else {
-      globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")}${ineqNote} = ${P.globalConstraint.target} (other SAT sol = ${P.altLocalMines})`;
+    if (globalEqEl) {
+      if (localSols === 1 && ineqList.length === 0) {
+        globalEqEl.textContent = `Pure SAT: unique local solution (global mine count = ${P.globalConstraint.target}, not even required!).`;
+      } else if (localSols === 1) {
+        globalEqEl.textContent = `Pure SAT + Corner Inequality: SAT forces corner <= ${P.ineqMinMines}, corner forces >= ${P.ineqMinMines} (total = ${P.globalConstraint.target}).`;
+      } else {
+        globalEqEl.textContent = `Global mine count: ${P.globalConstraint.const} ${terms.join(" ")}${ineqNote} = ${P.globalConstraint.target} (other SAT sol = ${P.altLocalMines})`;
+      }
     }
 
-    varLegendEl.innerHTML = "";
-    for (const v of activeVars) {
-      const chip = document.createElement("span");
-      chip.className = "var-chip";
-      chip.style.setProperty("--chip-color", wireColor(v));
-      chip.textContent = wireLabel(v);
-      varLegendEl.appendChild(chip);
-    }
-    if (ineqList.length > 0) {
-      const chip = document.createElement("span");
-      chip.className = "var-chip";
-      chip.style.setProperty("--chip-color", "#d97706");
-      chip.textContent = `≥${P.ineqMinMines} ineq`;
-      varLegendEl.appendChild(chip);
+    if (varLegendEl) {
+      varLegendEl.innerHTML = "";
+      for (const v of activeVars) {
+        const chip = document.createElement("span");
+        chip.className = "var-chip";
+        chip.style.setProperty("--chip-color", wireColor(v));
+        chip.textContent = wireLabel(v);
+        varLegendEl.appendChild(chip);
+      }
+      if (ineqList.length > 0) {
+        const chip = document.createElement("span");
+        chip.className = "var-chip";
+        chip.style.setProperty("--chip-color", "#d97706");
+        chip.textContent = `≥${P.ineqMinMines} ineq`;
+        varLegendEl.appendChild(chip);
+      }
     }
 
     // Populate dynamic puzzle metadata in header & sidebar
@@ -485,12 +641,23 @@
     }
   }
 
+  function hasAnyRevealed() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (revealed[r][c]) return true;
+      }
+    }
+    return false;
+  }
+
   function revealCell(r, c) {
     if (revealed[r][c] || flagged[r][c]) return false;
     hyp[r][c] = null;
     if (P.mines[r][c] === 1) {
       status = "lost";
       exploded = [r, c];
+      lossMines = cloneGrid(P.mines);
+      lossReason = "mine";
       stopTimer();
       return true;
     }
@@ -585,8 +752,8 @@
     }
     if (unflaggedCovered.length === 0) return;
 
-    // 1. If clue === number of covered neighbors, flag all neighbors (in both modes)
-    if (coveredCount === clue) {
+    // 1. If clue === number of covered neighbors, flag all neighbors (always safe)
+    if (coveredCount === clue && options.chordFlag) {
       startTimerIfNeeded();
       pushHistory();
       for (const [nr, nc] of unflaggedCovered) {
@@ -597,20 +764,13 @@
       return;
     }
 
-    // 2. If clue is dimmed (flagCount === clue), uncover all unflagged neighbors (Play Mode only)
-    if (flagCount === clue) {
-      if (mode !== "play") {
-        showSafeModeNotice("Can't autoreveal in Safe Mode");
+    // 2. If clue has enough flags (flagCount === clue), uncover all unflagged neighbors
+    if (flagCount === clue && options.chordReveal) {
+      if (mode !== "play" && !options.chordRevealSafe) {
+        showSafeModeNotice("Can't autoreveal in Notes mode");
         return;
       }
-      startTimerIfNeeded();
-      pushHistory();
-      for (const [nr, nc] of unflaggedCovered) {
-        revealCell(nr, nc);
-        if (status === "lost") break;
-      }
-      checkWin();
-      renderAll();
+      performRevealCells(unflaggedCovered);
     }
   }
 
@@ -628,9 +788,55 @@
 
   function performRevealCells(coords) {
     if (status !== "playing" || coords.length === 0) return;
+    const targets = coords.filter(([r, c]) => !revealed[r][c] && !flagged[r][c]);
+    if (targets.length === 0) return;
     startTimerIfNeeded();
     pushHistory();
-    for (const [r, c] of coords) {
+
+    // Devil (Evil Anti-Guess) rule (applies to every move after the first when enabled):
+    // If ANY clicked cell can contain a mine in a placement consistent with all currently
+    // revealed clues and TOTAL_MINES, the player immediately loses and that layout is shown.
+    const enforceEvil = options.devil && hasAnyRevealed();
+    if (enforceEvil) {
+      for (const [r, c] of targets) {
+        if (P.mines[r][c] === 1) {
+          hyp[r][c] = null;
+          status = "lost";
+          exploded = [r, c];
+          lossMines = cloneGrid(P.mines);
+          lossReason = "mine";
+          stopTimer();
+          renderAll();
+          return;
+        }
+      }
+      if (typeof window.findEvilCounterexample === "function") {
+        for (const [r, c] of targets) {
+          const counterexample = window.findEvilCounterexample(
+            ROWS,
+            COLS,
+            TOTAL_MINES,
+            P.mines,
+            P.numbers,
+            revealed,
+            r,
+            c
+          );
+          if (counterexample) {
+            hyp[r][c] = null;
+            status = "lost";
+            exploded = [r, c];
+            lossMines = counterexample;
+            lossReason = "guess";
+            stopTimer();
+            renderAll();
+            return;
+          }
+        }
+      }
+    }
+
+    for (const [r, c] of targets) {
       revealCell(r, c);
       if (status === "lost") break;
     }
@@ -640,17 +846,20 @@
 
   function handleCellDblClick(r, c, e) {
     e.preventDefault();
-    if (status !== "playing" || pendingConfirmAction) return;
+    if (status !== "playing" || pendingConfirmAction || optionsModalOpen) return;
     if (revealed[r][c]) {
       handleClueAction(r, c);
     }
   }
 
   function handleCellClick(r, c, e) {
-    if (status !== "playing" || pendingConfirmAction) return;
+    if (status !== "playing" || pendingConfirmAction || optionsModalOpen) return;
     if (revealed[r][c]) return;
 
-    const letter = e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c]) ? hyp[r][c] : null;
+    const letter =
+      options.altBatch && e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c])
+        ? hyp[r][c]
+        : null;
     const batchTargets = letter ? getCellsWithLetter(letter) : [];
     const isBatch = batchTargets.length > 1;
     const targets = isBatch ? batchTargets : [[r, c]];
@@ -677,17 +886,24 @@
 
     if (flagged[r][c]) return;
 
-    // Arbitrary first-click generation: generate a verified puzzle solvable from (r, c)!
+    // First-click generation (Guardian Angel ON -> safe 0 & no-guess solvable; OFF -> random placement)
     if (awaitingFirstClick && typeof window.generateEvilPuzzle === "function") {
       generateFromFirstClick(r, c, true);
       return;
     }
 
     if (isBatch) {
+      if (!options.altBatchConfirm) {
+        performRevealCells(targets);
+        return;
+      }
       const n = targets.length;
+      const batchMsg = IS_DEV_MODE
+        ? `You are about to open all ${n} '${letter}' cells. If any of them contains a mine, you will hit it (you can still Undo).`
+        : `You are about to open all ${n} '${letter}' squares. If any of them is not provably safe, you will lose.`;
       openConfirmModal(
         `Open all ${n} '${letter}' cells?`,
-        `You are about to open all ${n} '${letter}' cells. If any of them contains a mine, you will hit it (you can still Undo).`,
+        batchMsg,
         `Open ${n} Cells`,
         () => performRevealCells(targets)
       );
@@ -703,24 +919,16 @@
       return;
     }
 
-    if (
-      START_CELL &&
-      START_CELL[0] === r &&
-      START_CELL[1] === c &&
-      Array.isArray(P.extraStartCells) &&
-      P.extraStartCells.some(([er, ec]) => !revealed[er][ec])
-    ) {
-      performRevealCells([[r, c], ...P.extraStartCells]);
-      return;
-    }
-
     performRevealCells([[r, c]]);
   }
 
   function handleCellRightClick(r, c, e) {
-    if (status !== "playing" || pendingConfirmAction || revealed[r][c]) return;
+    if (status !== "playing" || pendingConfirmAction || optionsModalOpen || revealed[r][c]) return;
 
-    const letter = e && e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c]) ? hyp[r][c] : null;
+    const letter =
+      options.altBatch && e && e.altKey && !flagged[r][c] && isLetterMark(hyp[r][c])
+        ? hyp[r][c]
+        : null;
     const batchTargets = letter ? getCellsWithLetter(letter) : [];
     const targets = batchTargets.length > 1 ? batchTargets : [[r, c]];
 
@@ -762,7 +970,7 @@
   function renderModeBar() {
     let hoveredLetter = null;
     let hoveredCount = 0;
-    if (altDown && hoveredCell && status === "playing") {
+    if (options.altBatch && altDown && hoveredCell && status === "playing") {
       const [hr, hc] = hoveredCell;
       if (!revealed[hr][hc] && !flagged[hr][hc] && isLetterMark(hyp[hr][hc])) {
         const cnt = getCellsWithLetter(hyp[hr][hc]).length;
@@ -774,7 +982,7 @@
     }
 
     if (mode === "play") {
-      hypLabelEl.innerHTML = "<strong>Play Mode:</strong>";
+      hypLabelEl.innerHTML = "<strong>Sweep:</strong>";
       hypBrushesEl.classList.add("hidden");
       if (hoveredLetter) {
         const col = letterColor(hoveredLetter);
@@ -782,13 +990,26 @@
         hypHintEl.innerHTML =
           `Left = <span class="badge-safe">Open all ${hoveredCount} ${tag} cells</span> · Right = <span class="badge-mine">Flag all ${hoveredCount} ${tag} cells</span>`;
       } else {
-        hypHintEl.innerHTML =
-          `Left = <span class="badge-safe">Open</span> · Right = <span class="badge-mine">Flag</span> · Double-click clue = <strong>Auto-flag / Auto-uncover</strong> · Hold = <strong>Show remaining</strong> · A-Z/? = <strong>Safe Mode</strong>`;
+        const parts = [
+          `Left = <span class="badge-safe">Open</span>`,
+          `Right = <span class="badge-mine">Flag</span>`,
+        ];
+        if (options.chordFlag || options.chordReveal) {
+          const acts = [];
+          if (options.chordFlag) acts.push("Auto-flag");
+          if (options.chordReveal) acts.push("Auto-uncover");
+          parts.push(`Double-click clue = <strong>${acts.join(" / ")}</strong>`);
+        }
+        if (options.holdRemaining) {
+          parts.push(`Hold = <strong>Show remaining</strong>`);
+        }
+        parts.push(`A-Z/? = <strong>Notes</strong>`);
+        hypHintEl.innerHTML = parts.join(" · ");
       }
       return;
     }
 
-    hypLabelEl.innerHTML = "<strong>Safe Mode:</strong>";
+    hypLabelEl.innerHTML = "<strong>Notes:</strong>";
     hypBrushesEl.classList.remove("hidden");
     const quick = ["flag", "a", "b", "c", "d", "e", "f", "g", "h"];
     if (!quick.includes(hypBrush)) {
@@ -834,27 +1055,34 @@
         hypHintEl.innerHTML = `Left = ${loAct} · Right = ${hiAct}`;
       }
     } else if (hypBrush === "flag") {
+      const altPart = options.altBatch ? ` · Alt+Click = all same` : "";
       hypHintEl.innerHTML =
-        `Left = <strong>?</strong> · Right = <span class="badge-mine">Flag</span> · A-Z/? = brush · Space = Play · Alt+Click = all same`;
+        `Left = <strong>?</strong> · Right = <span class="badge-mine">Flag</span> · A-Z/? = brush · Space = Sweep${altPart}`;
     } else {
       const lo = hypBrush.toLowerCase();
       const hi = hypBrush.toUpperCase();
       const col = letterColor(lo);
+      const altPart = options.altBatch ? ` · Alt+Click = all same` : "";
       hypHintEl.innerHTML =
-        `Left = <strong style="color:${col}">${lo}</strong> · Right = <strong style="color:${col}">${hi}</strong> · A-Z/? = brush · Space = Play · Alt+Click = all same`;
+        `Left = <strong style="color:${col}">${lo}</strong> · Right = <strong style="color:${col}">${hi}</strong> · A-Z/? = brush · Space = Sweep${altPart}`;
     }
   }
 
   function renderAll() {
     let flagCount = 0;
     let safeLeft = 0;
+    let unflaggedCovered = 0;
+    let anyRevealed = false;
     let hypQmarks = 0;
     let hypLetters = 0;
 
+    const displayMines = status === "lost" && lossMines ? lossMines : P.mines;
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
+        if (revealed[r][c]) anyRevealed = true;
+        else if (!flagged[r][c]) unflaggedCovered++;
         if (flagged[r][c]) flagCount++;
-        if (P.mines[r][c] === 0 && !revealed[r][c]) safeLeft++;
+        if (displayMines[r][c] === 0 && !revealed[r][c]) safeLeft++;
         const h = hyp[r][c];
         if (h === "?") hypQmarks++;
         else if (h !== null) hypLetters++;
@@ -863,8 +1091,8 @@
 
     minesLeftEl.textContent = awaitingFirstClick ? "---" : String(TOTAL_MINES - flagCount);
     safeLeftEl.textContent = awaitingFirstClick ? "---" : String(safeLeft);
-    btnUndo.disabled = history.length === 0;
-    btnRedo.disabled = redoStack.length === 0;
+    btnUndo.disabled = history.length === 0 || (!IS_DEV_MODE && status !== "playing");
+    btnRedo.disabled = redoStack.length === 0 || (!IS_DEV_MODE && status !== "playing");
     boardEl.classList.toggle("remaining-mode", showRemainingClues);
 
     let conflicts = 0;
@@ -905,20 +1133,26 @@
             }
             const isConflict = adjFlags > num;
             if (isConflict) {
-              el.classList.add("conflict");
-              conflicts++;
+              if (options.highlightConflicts) {
+                el.classList.add("conflict");
+                conflicts++;
+              }
             } else if (adjFlags === num) {
-              if (!showRemainingClues) {
+              if (options.dimClues && !showRemainingClues) {
                 el.classList.add("satisfied");
               }
-              if (mode === "play" && adjCovered > adjFlags) {
+              if (
+                options.chordReveal &&
+                (mode === "play" || options.chordRevealSafe) &&
+                adjCovered > adjFlags
+              ) {
                 el.classList.add("clickable-chord");
               }
-            } else if (adjCovered === num && adjCovered > adjFlags) {
+            } else if (options.chordFlag && adjCovered === num && adjCovered > adjFlags) {
               el.classList.add("clickable-chord");
             }
           }
-          if (xray && gateMap.has(key)) {
+          if (IS_DEV_MODE && xray && gateMap.has(key)) {
             el.classList.add("xray-gate");
             el.title = `${gateMap.get(key).name}: ${gateMap.get(key).expr}`;
           } else {
@@ -931,10 +1165,10 @@
             if (isExploded) {
               el.classList.add("mine-exploded");
               el.textContent = "✹";
-            } else if (P.mines[r][c] === 1 && !flagged[r][c]) {
+            } else if (displayMines[r][c] === 1 && !flagged[r][c]) {
               el.classList.add("mine-revealed");
               el.textContent = "•";
-            } else if (P.mines[r][c] === 0 && flagged[r][c]) {
+            } else if (displayMines[r][c] === 0 && flagged[r][c]) {
               el.classList.add("covered", "wrong-flag");
             } else {
               el.classList.add("covered");
@@ -965,7 +1199,7 @@
             }
           }
 
-          if (xray && !awaitingFirstClick) {
+          if (IS_DEV_MODE && xray && !awaitingFirstClick) {
             if (P.wireMeta[key]) {
               const { var: v, sign } = P.wireMeta[key];
               el.classList.add("xray-wire");
@@ -999,27 +1233,56 @@
       hypSummaryEl.textContent = "";
       hypSummaryEl.classList.add("hidden");
     }
+    if (btnRevealAll) {
+      const canRevealAll =
+        options.showRevealAll &&
+        status === "playing" &&
+        !awaitingFirstClick &&
+        anyRevealed &&
+        flagCount === TOTAL_MINES &&
+        unflaggedCovered > 0;
+      btnRevealAll.classList.toggle("hidden", !canRevealAll);
+      if (canRevealAll) {
+        btnRevealAll.textContent = `Reveal All Unflagged (${unflaggedCovered})`;
+      }
+    }
 
     // Win / loss banner
     if (status === "won") {
       const nVars = Array.isArray(P.activeVars) ? P.activeVars.length : 8;
       bannerEl.className = "banner win";
-      statusTextEl.textContent = `Solved! You cracked this ${nVars}-variable SAT Minesweeper in ${timerEl.textContent}!`;
-      btnBannerUndo.classList.add("hidden");
+      statusTextEl.textContent = IS_DEV_MODE
+        ? `Solved! You cracked this ${nVars}-variable SAT Minesweeper in ${timerEl.textContent}!`
+        : `Solved! You cleared this ${ROWS}×${COLS} ${currentLevelLabel} board in ${timerEl.textContent}!`;
+      if (btnBannerUndo) btnBannerUndo.classList.add("hidden");
     } else if (status === "lost") {
       bannerEl.className = "banner loss";
-      statusTextEl.textContent = "Boom — you hit a mine! You can undo that click or reset the puzzle.";
-      btnBannerUndo.classList.remove("hidden");
+      if (IS_DEV_MODE) {
+        statusTextEl.textContent =
+          lossReason === "guess"
+            ? "Bad luck — that was a guess! A valid mine placement consistent with your clues puts a mine there (shown). Undo to keep solving without guessing."
+            : "Boom — you hit a mine! You can undo that click or start a new puzzle.";
+        if (btnBannerUndo) btnBannerUndo.classList.remove("hidden");
+      } else {
+        statusTextEl.textContent =
+          lossReason === "guess"
+            ? "Bad luck — that was a guess! A valid mine placement consistent with your clues puts a mine there (shown)."
+            : "Boom — you hit a mine! Start a new puzzle to play again.";
+        if (btnBannerUndo) btnBannerUndo.classList.add("hidden");
+      }
     } else {
       bannerEl.className = "banner hidden";
-      btnBannerUndo.classList.add("hidden");
+      if (btnBannerUndo) btnBannerUndo.classList.add("hidden");
     }
 
-    circuitCardEl.classList.toggle("hidden", !xray && status !== "won");
+    if (circuitCardEl) {
+      circuitCardEl.classList.toggle("hidden", !IS_DEV_MODE || (!xray && status !== "won"));
+    }
   }
 
   function undo() {
     if (history.length === 0) return;
+    if (!IS_DEV_MODE && status !== "playing") return;
     closeConfirmModal();
     clearSafeModeNotice();
     redoStack.push(snapshotState());
@@ -1029,6 +1292,7 @@
 
   function redo() {
     if (redoStack.length === 0) return;
+    if (!IS_DEV_MODE && status !== "playing") return;
     closeConfirmModal();
     clearSafeModeNotice();
     history.push(snapshotState());
@@ -1050,45 +1314,47 @@
     if (action) action();
   });
 
-  btnResolveTrivial.addEventListener("click", () => {
-    if (status !== "playing") return;
-    if (awaitingFirstClick && typeof window.generateEvilPuzzle === "function") {
-      generateFromFirstClick(Math.floor(ROWS / 2), Math.floor(COLS / 2), false);
-    }
-    let anyChange = false;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const key = `${r},${c}`;
-        if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key] && !revealed[r][c]) {
-          anyChange = true;
-          break;
+  if (IS_DEV_MODE && btnResolveTrivial) {
+    btnResolveTrivial.addEventListener("click", () => {
+      if (status !== "playing") return;
+      if (awaitingFirstClick && typeof window.generateEvilPuzzle === "function") {
+        generateFromFirstClick(Math.floor(ROWS / 2), Math.floor(COLS / 2), false);
+      }
+      let anyChange = false;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const key = `${r},${c}`;
+          if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key] && !revealed[r][c]) {
+            anyChange = true;
+            break;
+          }
+          if ((insulationSet.has(key) || clutterSet.has(key)) && !flagged[r][c]) {
+            anyChange = true;
+            break;
+          }
         }
-        if ((insulationSet.has(key) || clutterSet.has(key)) && !flagged[r][c]) {
-          anyChange = true;
-          break;
+        if (anyChange) break;
+      }
+      if (!anyChange) return;
+      startTimerIfNeeded();
+      pushHistory();
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const key = `${r},${c}`;
+          if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key]) {
+            revealed[r][c] = true;
+            flagged[r][c] = false;
+            hyp[r][c] = null;
+          } else if (insulationSet.has(key) || clutterSet.has(key)) {
+            flagged[r][c] = true;
+            hyp[r][c] = null;
+          }
         }
       }
-      if (anyChange) break;
-    }
-    if (!anyChange) return;
-    startTimerIfNeeded();
-    pushHistory();
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const key = `${r},${c}`;
-        if (P.mines[r][c] === 0 && !P.wireMeta[key] && !ineqMetaMap[key]) {
-          revealed[r][c] = true;
-          flagged[r][c] = false;
-          hyp[r][c] = null;
-        } else if (insulationSet.has(key) || clutterSet.has(key)) {
-          flagged[r][c] = true;
-          hyp[r][c] = null;
-        }
-      }
-    }
-    checkWin();
-    renderAll();
-  });
+      checkWin();
+      renderAll();
+    });
+  }
 
   btnClearHyp.addEventListener("click", () => {
     if (!hasAnyHyp()) return;
@@ -1109,8 +1375,8 @@
 
   function prepareBlankBoard() {
     if (typeof window.getTargetBoardSize !== "function") return;
-    const diff = difficultySelect ? difficultySelect.value : "hard";
-    const gateMode = gateModeSelect ? gateModeSelect.value : "5";
+    const { difficulty: diff, gateMode, uiLabel } = getSelectedGeneratorOptions();
+    currentLevelLabel = uiLabel;
     const { rows, cols } = window.getTargetBoardSize(diff, gateMode);
     awaitingFirstClick = true;
     P = {
@@ -1140,25 +1406,26 @@
 
   function generateFromFirstClick(r, c, autoReveal = true) {
     if (typeof window.generateEvilPuzzle !== "function") return;
-    const diff = difficultySelect ? difficultySelect.value : "hard";
-    const gateMode = gateModeSelect ? gateModeSelect.value : "5";
-    const next = window.generateEvilPuzzle({
+    const { difficulty: diff, gateMode, uiLabel } = getSelectedGeneratorOptions();
+    currentLevelLabel = uiLabel;
+    const genOpts = {
       difficulty: diff,
       gateMode,
-      startCell: [r, c],
       targetRows: ROWS,
       targetCols: COLS,
-    });
+    };
+    if (options.guardianAngel) {
+      genOpts.startCell = [r, c];
+    }
+    const next = window.generateEvilPuzzle(genOpts);
+    if (!options.guardianAngel) {
+      next.startCell = null;
+    }
     loadPuzzle(next);
     if (autoReveal) {
       startTimerIfNeeded();
       pushHistory();
       revealCell(r, c);
-      if (Array.isArray(next.extraStartCells)) {
-        for (const [er, ec] of next.extraStartCells) {
-          revealCell(er, ec);
-        }
-      }
       checkWin();
       renderAll();
     }
@@ -1189,14 +1456,30 @@
 
   btnUndo.addEventListener("click", undo);
   btnRedo.addEventListener("click", redo);
-  btnBannerUndo.addEventListener("click", undo);
-  btnReset.addEventListener("click", initState);
+  if (IS_DEV_MODE && btnBannerUndo) btnBannerUndo.addEventListener("click", undo);
+  if (btnRevealAll) {
+    btnRevealAll.addEventListener("click", () => {
+      if (status !== "playing" || awaitingFirstClick || pendingConfirmAction) return;
+      const targets = [];
+      let flagCount = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (flagged[r][c]) flagCount++;
+          else if (!revealed[r][c]) targets.push([r, c]);
+        }
+      }
+      if (flagCount !== TOTAL_MINES || targets.length === 0) return;
+      performRevealCells(targets);
+    });
+  }
   if (btnNewPuzzle) {
     btnNewPuzzle.addEventListener("click", () => {
       if (history.length > 0 && status === "playing") {
         openConfirmModal(
-          "Generate a new SAT puzzle?",
-          "Your current progress will be replaced by a newly generated random SAT problem compiled into a verified single-click Minesweeper board.",
+          IS_DEV_MODE ? "Generate a new SAT puzzle?" : "Start a new puzzle?",
+          IS_DEV_MODE
+            ? "Your current progress will be replaced by a newly generated random SAT problem compiled into a verified single-click Minesweeper board."
+            : "Your current progress will be replaced by a new puzzle.",
           "New Puzzle",
           startNewPuzzle
         );
@@ -1206,10 +1489,42 @@
     });
   }
 
-  chkXray.addEventListener("change", () => {
-    xray = chkXray.checked;
-    renderAll();
-  });
+  if (btnOptions) btnOptions.addEventListener("click", openOptionsModal);
+  if (btnOptionsClose) btnOptionsClose.addEventListener("click", closeOptionsModal);
+  if (optionsModalEl) {
+    optionsModalEl.addEventListener("click", (e) => {
+      if (e.target === optionsModalEl) closeOptionsModal();
+    });
+  }
+  if (btnOptionsReset) {
+    btnOptionsReset.addEventListener("click", () => {
+      options = { ...DEFAULT_OPTIONS };
+      saveOptions();
+      syncOptionsUI();
+      if (!options.holdRemaining) endRemainingClues();
+      renderAll();
+    });
+  }
+  for (const [key, el] of Object.entries(optEls)) {
+    if (!el) continue;
+    el.addEventListener("change", () => {
+      options[key] = !!el.checked;
+      saveOptions();
+      syncOptionsUI();
+      if (key === "holdRemaining" && !options.holdRemaining) {
+        endRemainingClues();
+      }
+      renderAll();
+    });
+  }
+  syncOptionsUI();
+
+  if (IS_DEV_MODE && chkXray) {
+    chkXray.addEventListener("change", () => {
+      xray = chkXray.checked;
+      renderAll();
+    });
+  }
 
   // Keyboard shortcuts: 1=Play, 2=Safe Mode, Cmd/Ctrl+Z=Undo,
   // and in Safe Mode: A-Z picks letter brush, Space/0 picks ?/Flag brush.
@@ -1220,6 +1535,15 @@
         renderModeBar();
       }
     }
+
+    if (optionsModalOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeOptionsModal();
+      }
+      return;
+    }
+
     if (
       e.target &&
       (e.target.tagName === "INPUT" ||

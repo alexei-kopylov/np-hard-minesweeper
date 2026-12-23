@@ -2989,37 +2989,712 @@
     return { H, W, g: fg, gateCoords: fGates, wirePitches };
   }
 
+  // =========================================================================
+  // COMPACT PARAMETRIC 4-GATE CIRCUIT COMPILER & SAT SAMPLER
+  //   (<= 20x30 Evil, smaller Hard/Normal; multiple wire/gate layouts per mode
+  //    so clicked cells can be carved as pure single-click 0-openings!)
+  // =========================================================================
+  const COMPACT_VARIANTS = {
+    // 4-var gates
+    "4v_normal_a": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "4v_normal_b": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "4v_normal_d": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "inner", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "4v_hard_a":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "std", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "rigid", sPat: "PSPPPP" },
+    "4v_hard_b":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "std", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "4v_hard_c":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "std", v4Pos: "start", east: "south12", t2Style: "OEG13", t0Style: "OEG13", sPat: "PSPPPP" },
+    "4v_evil_a":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "inner", east: "4v_evil_dual", t2Style: "bend03", t0Style: "rigid" },
+    "4v_evil_b":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "none", west: "inner", east: "4v_evil_dual", t2Style: "bend03", t0Style: "OEG13" },
+    "4v_evil_c":   { dxW: 7, dxE: 9, dyTop: 4, dyBot: 4, v6Side: "none", west: "inner", east: "4v_evil_dual", t2Style: "bend03", t0Style: "rigid" },
+    "4v_evil_d":   { dxW: 7, dxE: 9, dyTop: 4, dyBot: 4, v6Side: "none", west: "inner", east: "4v_evil_dual", t2Style: "bend03", t0Style: "OEG13" },
+
+    // 5-var gates (5 parametric gate/wire positions: dyTop/dyBot in {4,7}, west in {std,mid3})
+    "5v_normal_a": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "bot", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "5v_normal_b": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "5v_normal_c": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", west: "mid3", v4Pos: "end", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "5v_normal_d": { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "bot", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "5v_normal_e": { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "bot", west: "mid3", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "5v_he_a":     { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, v6Side: "bot", west: "std", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "5v_he_b":     { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", west: "std", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "5v_he_c":     { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", west: "mid3", v4Pos: "end", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "5v_he_d":     { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "bot", west: "std", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "5v_he_e":     { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "bot", west: "mid3", v4Pos: "start", east: "south12", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+
+    // 6-var gates
+    "6v_normal_a": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "inner", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "6v_normal_b": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "inner", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "6v_normal_c": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "mid3", v4Pos: "end", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "6v_normal_d": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "mid3", v4Pos: "end", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "6v_hard_e":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "6v_hard_f":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 7, v6Side: "bot", v7Side: "SW", west: "std", v4Pos: "start", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "6v_evil_a":   { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "top", v7Side: "NW", west: "std", v4Pos: "end", east: "south12_c28", t2Style: "rigid", t0Style: "OEG13", sPat: "PSPPPP" },
+    "6v_evil_b":   { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "top", v7Side: "NW", west: "std", v4Pos: "end", east: "south12_c28", t2Style: "OEG13", t0Style: "OEG13", sPat: "PSPPPP" },
+    "6v_evil_c":   { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "top", v7Side: "NW", west: "mid3", v4Pos: "start", east: "south12_c28", t2Style: "rigid", t0Style: "OEG13", sPat: "PSPPPP" },
+    "6v_evil_d":   { dxW: 7, dxE: 6, dyTop: 7, dyBot: 4, v6Side: "top", v7Side: "NW", west: "mid3", v4Pos: "start", east: "south12_c28", t2Style: "OEG13", t0Style: "OEG13", sPat: "PSPPPP" },
+
+    // Weighted 2x gates
+    "w2x_normal_a": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x_up", east: "none", t2Style: "jog", t0Style: "rigid" },
+    "w2x_normal_b": { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x_up", east: "none", t2Style: "jog", t0Style: "OEG13" },
+    "w2x_hard_a":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "north13", t2Style: "jog", t0Style: "rigid" },
+    "w2x_hard_b":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "north13", t2Style: "jog", t0Style: "OEG13" },
+    "w2x_hard_c":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "north13", t2Style: "OEG13", t0Style: "OEG13" },
+    "w2x_evil_a":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "w2x_T3", t2Style: "jog", t0Style: "rigid", sPat: "PSPPPP" },
+    "w2x_evil_b":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "w2x_T3", t2Style: "jog", t0Style: "OEG13", sPat: "PSPPPP" },
+    "w2x_evil_c":   { dxW: 7, dxE: 6, dyTop: 4, dyBot: 4, west: "w2x", east: "w2x_T3", t2Style: "OEG13", t0Style: "OEG13", sPat: "PSPPPP" },
+  };
+
+  const COMPACT_VARIANT_POOLS = {
+    "4": {
+      normal: ["4v_normal_a", "4v_normal_b", "4v_normal_d"],
+      hard: ["4v_hard_a", "4v_hard_b", "4v_hard_c"],
+      evil: ["4v_evil_a", "4v_evil_b", "4v_evil_c", "4v_evil_d"],
+    },
+    "5": {
+      normal: ["5v_normal_a", "5v_normal_b", "5v_normal_c", "5v_normal_d", "5v_normal_e"],
+      hard: ["5v_he_a", "5v_he_b", "5v_he_c", "5v_he_d", "5v_he_e"],
+      evil: ["5v_he_a", "5v_he_b", "5v_he_c", "5v_he_d", "5v_he_e"],
+    },
+    "6": {
+      normal: ["6v_normal_a", "6v_normal_b", "6v_normal_c", "6v_normal_d"],
+      hard: ["6v_normal_a", "6v_normal_b", "6v_normal_c", "6v_normal_d", "6v_hard_e", "6v_hard_f"],
+      evil: ["6v_evil_a", "6v_evil_b", "6v_evil_c", "6v_evil_d"],
+    },
+    weighted: {
+      normal: ["w2x_normal_a", "w2x_normal_b"],
+      hard: ["w2x_hard_a", "w2x_hard_b", "w2x_hard_c"],
+      evil: ["w2x_evil_a", "w2x_evil_b", "w2x_evil_c"],
+    },
+  };
+
+  function makeCompactBlocks(L, wantOdd = null, sPos = "start") {
+    if (L <= 0) return null;
+    let best = null;
+    for (let q = 0; 2 * q <= L + 1; q++) {
+      const rem = L + 1 - 2 * q;
+      if (rem % 3 !== 0) continue;
+      const p = rem / 3;
+      if (wantOdd !== null && (q % 2) !== wantOdd) continue;
+      best = { p, q };
+      break;
+    }
+    if (!best) return null;
+    const { p, q } = best;
+    if (q === 0) return "P".repeat(p);
+    if (p === 0) return "S".repeat(q);
+    if (sPos === "start") return "S".repeat(q) + "P".repeat(p);
+    if (sPos === "end") return "P".repeat(p) + "S".repeat(q);
+    if (sPos === "p1s") return "P" + "S".repeat(q) + "P".repeat(p - 1);
+    const leftP = Math.floor(p / 2);
+    return "P".repeat(leftP) + "S".repeat(q) + "P".repeat(p - leftP);
+  }
+
+  function buildCompactCircuitRaw(circuitId, sInit) {
+    const cfg = COMPACT_VARIANTS[circuitId];
+    if (!cfg) throw new Error(`Unknown compact circuit variant: ${circuitId}`);
+    const H = 34, W = 42;
+    const g = Array.from({ length: H }, () => Array(W).fill("."));
+    function put(r, c, val) {
+      if (r < 0 || r >= H || c < 0 || c >= W) throw new Error(`Compact OOB(${r},${c})`);
+      const cur = g[r][c];
+      if (cur !== ".") {
+        const same =
+          cur === val ||
+          (typeof cur === "object" && typeof val === "object" && cur.v === val.v && cur.s === val.s);
+        if (!same) throw new Error(`Compact Coll(${r},${c})`);
+      }
+      g[r][c] = val;
+    }
+    function placeWire(r, c, dr, dc, blocks, v, s) {
+      if (!blocks) throw new Error(`Compact null blocks for ${circuitId}`);
+      const pr = -dc, pc = dr;
+      let er = r, ec = c, es = s;
+      for (let bi = 0; bi < blocks.length; bi++) {
+        if (bi > 0) { r += dr; c += dc; s = 1 - s; }
+        if (blocks[bi] === "P") {
+          put(r, c, { v, s }); r += dr; c += dc; s = 1 - s;
+          put(r, c, { v, s }); er = r; ec = c; es = s; r += dr; c += dc;
+        } else {
+          put(r, c, { v, s }); put(r + pr, c + pc, "M"); put(r - pr, c - pc, "M");
+          er = r; ec = c; es = s; r += dr; c += dc;
+        }
+      }
+      return [er, ec, es];
+    }
+    function placeTurn(tr, tc, inDr, inDc, outDr, outDc) {
+      put(tr + inDr, tc + inDc, "M");
+      put(tr - outDr, tc - outDc, "M");
+    }
+    function placeSplitter(sr, sc, stemDr, stemDc) {
+      const pr = -stemDc, pc = stemDr;
+      put(sr + stemDr, sc + stemDc, "M");
+      put(sr, sc, "M");
+      put(sr + pr, sc + pc, "M");
+      put(sr - pr, sc - pc, "M");
+      put(sr - stemDr + pr, sc - stemDc + pc, "M");
+      put(sr - stemDr - pr, sc - stemDc - pc, "M");
+    }
+    function placeHorizJog(r, c, dc, drShift, v, s) {
+      put(r, c, { v, s });
+      put(r + drShift, c + dc, { v, s: 1 - s });
+      put(r - drShift, c, "M");
+      put(r - drShift, c + dc, "M");
+      put(r + 2 * drShift, c, "M");
+      put(r + 2 * drShift, c + dc, "M");
+      return [r + drShift, c + dc, 1 - s];
+    }
+
+    const {
+      dxW = 7, dxE = 6, dyTop = 4, dyBot = 4,
+      v6Side = "none", v7Side = "none",
+      west = "std", v4Pos = "start",
+      east = "none", t2Style = "jog", t0Style = "OEG13",
+      sPat = "PSPPPP",
+    } = cfg;
+    const rMid = 14, rTop = rMid - dyTop, rBot = rMid + dyBot;
+    const cMid = 18, cLeft = cMid - dxW, cRight = cMid + dxE;
+    const gateCoords = [[rMid, cMid], [rMid, cRight], [rBot, cLeft], [rTop, cLeft]];
+
+    // T1 (v1)
+    placeSplitter(rMid, cLeft, 0, 1);
+    const wStemPat = makeCompactBlocks(dxW - 2, 0);
+    const [, , e1] = placeWire(rMid, cMid - 1, 0, -1, wStemPat, 1, 0);
+    placeWire(rMid - 2, cLeft, -1, 0, makeCompactBlocks(dyTop - 2, 0), 1, 1 - e1);
+    placeWire(rMid + 2, cLeft, 1, 0, makeCompactBlocks(dyBot - 2, 0), 1, 1 - e1);
+
+    // T2 (v2)
+    if (t2Style === "bend03") {
+      const [, , ev] = placeWire(rMid - 1, cMid, -1, 0, makeCompactBlocks(dyTop - 2, 0), 2, 0);
+      placeWire(rTop, cMid - 2, 0, -1, wStemPat, 2, 1 - ev);
+    } else {
+      const v = 2, dirR = -1, rGate = rTop;
+      placeSplitter(rGate, cMid, -dirR, 0);
+      const [, , ev] = placeWire(rMid + dirR, cMid, dirR, 0, makeCompactBlocks(dyTop - 2, 0), v, 0);
+      placeWire(rGate, cMid - 2, 0, -1, wStemPat, v, 1 - ev);
+      if (t2Style === "rigid" || t2Style === "OEG13") {
+        const [, , es] = placeWire(rGate, cMid + 2, 0, 1, makeCompactBlocks(dxE - 4, 0), v, 1 - ev);
+        if (t2Style === "OEG13") put(rGate, cRight - 1, { v, s: 1 - es });
+        else put(rGate + 1, cRight - 1, { v, s: 1 - es });
+        placeWire(rGate + 2, cRight, 1, 0, makeCompactBlocks(dyTop - 2, 0), v, es);
+        if (t2Style === "rigid" && v6Side !== "top") put(rMid - 1, cRight - 1, "M");
+      } else {
+        let [, ec, es] = placeWire(rGate, cMid + 2, 0, 1, makeCompactBlocks(dxE - 4, 0), v, 1 - ev);
+        [, ec, es] = placeHorizJog(rGate, ec + 2, 1, -dirR, v, 1 - es);
+        put(rGate, cRight + 1, "M");
+        put(rGate - dirR, cRight + 2, "M");
+        placeWire(rGate - 2 * dirR, cRight + 1, -dirR, 0, makeCompactBlocks(dyTop - 2, 0), v, 1 - es);
+        put(rMid - 1, cRight, "M");
+      }
+    }
+
+    // T0 (v0)
+    {
+      const v = 0, dirR = 1, rGate = rBot;
+      placeSplitter(rGate, cMid, -dirR, 0);
+      const [, , ev] = placeWire(rMid + dirR, cMid, dirR, 0, makeCompactBlocks(dyBot - 2, 0), v, 0);
+      placeWire(rGate, cMid - 2, 0, -1, wStemPat, v, 1 - ev);
+      const [, , es] = placeWire(rGate, cMid + 2, 0, 1, makeCompactBlocks(dxE - 4, 0), v, 1 - ev);
+      if (t0Style === "OEG13") {
+        put(rGate, cRight - 1, { v, s: 1 - es });
+        placeWire(rGate - 2, cRight, -1, 0, makeCompactBlocks(dyBot - 2, 0), v, es);
+      } else {
+        put(rGate - 1, cRight - 1, { v, s: 1 - es });
+        placeWire(rGate - 2, cRight, -1, 0, makeCompactBlocks(dyBot - 2, 0), v, es);
+        if (v6Side !== "bot") put(rMid + 1, cRight - 1, "M");
+      }
+    }
+
+    // v5 + v6 + v7
+    placeWire(rMid, cMid + 1, 0, 1, makeCompactBlocks(dxE - 1, 0), 5, 0);
+    if (v6Side === "bot") placeWire(rMid + 1, cMid + 1, 0, 1, makeCompactBlocks(dxE - 1, 0), 6, 0);
+    if (v6Side === "top") placeWire(rMid - 1, cMid + 1, 0, 1, makeCompactBlocks(dxE - 1, 0), 6, 0);
+    if (v7Side === "SW") {
+      for (const [dr, dc, s] of [
+        [1, -1, 0], [2, -1, 1], [4, -1, 0], [4, -2, 1], [4, -4, 0], [4, -5, 1], [6, -6, 0],
+      ]) {
+        put(rMid + dr, cMid + dc, { v: 7, s });
+      }
+    } else if (v7Side === "NW") {
+      for (const [dr, dc, s] of [
+        [-1, -1, 0], [-2, -1, 1], [-4, -1, 0], [-4, -2, 1], [-4, -4, 0], [-4, -5, 1], [-6, -6, 0],
+      ]) {
+        put(rMid + dr, cMid + dc, { v: 7, s });
+      }
+    }
+
+    // West C2--C3 wire (v4)
+    const spanV = rBot - rTop - 1;
+    if (west === "inner") {
+      const [, , si1] = placeWire(rTop + 1, cLeft - 1, 0, -1, "P", 4, 0);
+      placeTurn(rTop + 1, cLeft - 3, 0, -1, 1, 0);
+      const [, , si2] = placeWire(rTop + 2, cLeft - 3, 1, 0, makeCompactBlocks(spanV - 2, 0), 4, 1 - si1);
+      placeTurn(rBot - 1, cLeft - 3, 1, 0, 0, 1);
+      placeWire(rBot - 1, cLeft - 2, 0, 1, "P", 4, 1 - si2);
+    } else if (west === "mid3") {
+      const [, , st] = placeWire(rTop, cLeft - 1, 0, -1, "P", 4, 0);
+      placeTurn(rTop, cLeft - 3, 0, -1, 1, 0);
+      const [, , sv] = placeWire(rTop + 1, cLeft - 3, 1, 0, makeCompactBlocks(spanV, 1, v4Pos), 4, 1 - st);
+      placeTurn(rBot, cLeft - 3, 1, 0, 0, 1);
+      placeWire(rBot, cLeft - 2, 0, 1, "P", 4, 1 - sv);
+    } else if (west === "std") {
+      const [, , st] = placeWire(rTop, cLeft - 1, 0, -1, "PS", 4, 0);
+      placeTurn(rTop, cLeft - 5, 0, -1, 1, 0);
+      const [, , sv] = placeWire(rTop + 1, cLeft - 5, 1, 0, makeCompactBlocks(spanV, 1, v4Pos), 4, 1 - st);
+      placeTurn(rBot, cLeft - 5, 1, 0, 0, 1);
+      placeWire(rBot, cLeft - 4, 0, 1, "SP", 4, 1 - sv);
+    } else if (west === "w2x") {
+      const v = 4;
+      placeSplitter(rTop + 1, cLeft - 4, 1, 0);
+      placeWire(rTop + 1, cLeft - 2, 0, 1, "P", v, 0);
+      placeWire(rTop + 1, cLeft - 6, -1, 0, "P", v, 0);
+      for (const [dr, dc, s] of [
+        [-2, -5, 0], [-3, -5, 1], [-3, -3, 0], [-2, -3, 1], [0, -2, 0], [0, -1, 1],
+      ]) {
+        put(rTop + dr, cLeft + dc, { v, s });
+      }
+      const [, , ss] = placeWire(rTop + 3, cLeft - 4, 1, 0, makeCompactBlocks(spanV - 5, 0), v, 1);
+      put(rBot - 2, cLeft - 6, { v, s: 1 - ss });
+      placeWire(rBot, cLeft - 5, 0, 1, "PP", v, ss);
+    } else if (west === "w2x_up") {
+      const v = 4;
+      placeSplitter(rBot - 1, cLeft - 4, -1, 0);
+      placeWire(rBot - 1, cLeft - 2, 0, 1, "P", v, 0);
+      placeWire(rBot - 1, cLeft - 6, 1, 0, "P", v, 0);
+      for (const [dr, dc, s] of [
+        [2, -5, 0], [3, -5, 1], [3, -3, 0], [2, -3, 1], [0, -2, 0], [0, -1, 1],
+      ]) {
+        put(rBot + dr, cLeft + dc, { v, s });
+      }
+      const [, , ss] = placeWire(rBot - 3, cLeft - 4, -1, 0, makeCompactBlocks(spanV - 5, 0), v, 1);
+      put(rTop + 2, cLeft - 6, { v, s: 1 - ss });
+      placeWire(rTop, cLeft - 5, 0, 1, "PP", v, ss);
+    }
+
+    // East outer wire(s) (v3)
+    const cT3 = cRight + 4;
+    if (east === "south12") {
+      const rOuterS = rBot + 2;
+      const [, , e0] = placeWire(rMid, cRight + 1, 0, 1, "P", 3, 0);
+      const [, , es] = placeWire(rMid + 2, cT3, 1, 0, makeCompactBlocks(dyBot, 1, "start"), 3, 1 - e0);
+      placeTurn(rOuterS, cT3, 1, 0, 0, -1);
+      const [, , es2] = placeWire(rOuterS, cT3 - 1, 0, -1, sPat, 3, 1 - es);
+      placeTurn(rOuterS, cLeft, 0, -1, -1, 0);
+      put(rOuterS - 1, cLeft, { v: 3, s: 1 - es2 });
+      put(rOuterS - 1, cLeft - 1, "M");
+      put(rOuterS - 1, cLeft + 1, "M");
+    } else if (east === "south12_c28") {
+      const c28 = cRight + 5, rOuterS = rBot + 2;
+      const [, , e0] = placeWire(rMid, cRight + 1, 0, 1, "P", 3, 0);
+      put(rMid + 1, c28 - 1, { v: 3, s: 1 - e0 });
+      put(rMid + 2, c28, { v: 3, s: e0 });
+      const [, , es] = placeWire(rMid + 4, c28, 1, 0, "P", 3, 1 - e0);
+      placeTurn(rOuterS, c28, 1, 0, 0, -1);
+      const [, , es2] = placeWire(rOuterS, c28 - 1, 0, -1, sPat, 3, 1 - es);
+      placeTurn(rOuterS, cLeft + 1, 0, -1, -1, 0);
+      put(rOuterS - 1, cLeft + 1, { v: 3, s: 1 - es2 });
+      put(rOuterS - 1, cLeft, "M");
+      put(rOuterS - 1, cLeft + 2, "M");
+    } else if (east === "north13") {
+      const rOuterN = rTop - 3;
+      const [, , e0] = placeWire(rMid, cRight + 1, 0, 1, "P", 3, 0);
+      const [, , es1] = placeWire(rMid - 2, cT3, -1, 0, makeCompactBlocks(dyTop + 1, 0), 3, 1 - e0);
+      placeTurn(rOuterN, cT3, -1, 0, 0, -1);
+      const [, , es2] = placeWire(rOuterN, cT3 - 1, 0, -1, "PPPPP", 3, 1 - es1);
+      placeWire(rOuterN + 1, cLeft + 1, 1, 0, "P", 3, 1 - es2);
+      put(rTop, cT3 - 2, "M");
+    } else if (east === "4v_evil_dual") {
+      const rS = rBot + 3;
+      const [, , e0] = placeWire(rMid, cRight + 1, 0, 1, "P", 3, 0);
+      const [, , es] = placeWire(rMid + 2, cT3, 1, 0, makeCompactBlocks(dyBot + 1, 0), 3, 1 - e0);
+      placeTurn(rS, cT3, 1, 0, 0, -1);
+      const [, , es2] = placeWire(rS, cT3 - 1, 0, -1, makeCompactBlocks(dxW + dxE + 4, 0), 3, 1 - es);
+      placeTurn(rS, cLeft - 1, 0, -1, -1, 0);
+      placeWire(rS - 1, cLeft - 1, -1, 0, "P", 3, 1 - es2);
+      put(rBot + 1, cLeft, "M");
+      put(rBot + 2, cLeft, "M");
+
+      const rN = rTop - 2, c13 = cRight + 1;
+      const [, , ev] = placeWire(rMid - 1, c13, -1, 0, makeCompactBlocks(dyTop + 1, 0), 6, 0);
+      placeTurn(rN, c13, -1, 0, 0, -1);
+      const [, , eh] = placeWire(rN, c13 - 1, 0, -1, makeCompactBlocks(dxW + dxE, 1, "end"), 6, 1 - ev);
+      placeTurn(rN, cLeft, 0, -1, 1, 0);
+      put(rN + 1, cLeft, { v: 6, s: 1 - eh });
+      put(rN + 1, cLeft - 1, "M");
+      put(rN + 1, cLeft + 1, "M");
+      put(rMid - 1, cRight, "M");
+    } else if (east === "w2x_T3") {
+      placeSplitter(rMid, cT3, 0, -1);
+      const [, , e3] = placeWire(rMid, cRight + 1, 0, 1, "P", 3, 0);
+      const a3 = 1 - e3;
+      const rOuterN = rTop - 3;
+      const [, , es1] = placeWire(rMid - 2, cT3, -1, 0, "P", 3, a3);
+      put(rTop - 1, cT3, { v: 3, s: 1 - es1 });
+      const [, , es2] = placeWire(rOuterN, cT3 - 1, 0, -1, "PPPPP", 3, es1);
+      placeWire(rTop - 2, cLeft + 1, 1, 0, "P", 3, 1 - es2);
+      put(rTop, cT3 - 2, "M");
+      const rOuterS = rBot + 2;
+      const [, , esS] = placeWire(rMid + 2, cT3, 1, 0, "SP", 3, a3);
+      placeTurn(rOuterS, cT3, 1, 0, 0, -1);
+      const [, , esS2] = placeWire(rOuterS, cT3 - 1, 0, -1, sPat, 3, 1 - esS);
+      placeTurn(rOuterS, cLeft, 0, -1, -1, 0);
+      put(rOuterS - 1, cLeft, { v: 3, s: 1 - esS2 });
+      put(rOuterS - 1, cLeft - 1, "M");
+      put(rOuterS - 1, cLeft + 1, "M");
+    }
+
+    // Auto-shield any non-gate '.' cell with unbalanced wire signs
+    const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) continue;
+        const coeffs = new Int32Array(10);
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < H && nc >= 0 && nc < W) {
+              const x = g[nr][nc];
+              if (typeof x === "object") coeffs[x.v] += x.s === 1 ? 1 : -1;
+            }
+          }
+        }
+        for (let v = 0; v < 10; v++) {
+          if (coeffs[v] !== 0) { g[r][c] = "M"; break; }
+        }
+      }
+    }
+
+    // Compactly re-index present variable IDs to 0..V-1 and apply sInit sign flips
+    const present = new Set();
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const x = g[r][c];
+        if (typeof x === "object") present.add(x.v);
+      }
+    }
+    const sortedVars = Array.from(present).sort((a, b) => a - b);
+    const remap = new Map(sortedVars.map((oldV, idx) => [oldV, idx]));
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const x = g[r][c];
+        if (typeof x === "object") {
+          const nv = remap.get(x.v);
+          const flip = sInit && sInit[nv] ? 1 : 0;
+          g[r][c] = { v: nv, s: x.s ^ flip };
+        }
+      }
+    }
+
+    // Crop to tight bounding box + 2-cell unbroken 0-moat
+    let minR = H, maxR = -1, minC = W, maxC = -1;
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) {
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+      }
+    }
+    const outH = maxR - minR + 5;
+    const outW = maxC - minC + 5;
+    const outG = Array.from({ length: outH }, () => Array(outW).fill("."));
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        outG[r - minR + 2][c - minC + 2] = g[r][c];
+      }
+    }
+    const outGates = gateCoords.map(([gr, gc]) => [gr - minR + 2, gc - minC + 2]);
+    return { H: outH, W: outW, g: outG, gateCoords: outGates, numVars: sortedVars.length, wirePitches: [] };
+  }
+
+  function extractTightBoxes(raw, ok0) {
+    const { H, W, g, gateCoords } = raw;
+    const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
+    let minR = H, maxR = -1, minC = W, maxC = -1;
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) {
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+      }
+    }
+    const boxH = maxR - minR + 1;
+    const boxW = maxC - minC + 1;
+    const boxG = Array.from({ length: boxH }, (_, r) =>
+      Array.from({ length: boxW }, (_, c) => g[minR + r][minC + c])
+    );
+    const boxGates = gateCoords.map(([gr, gc]) => [gr - minR, gc - minC]);
+    const occ = Array.from({ length: boxH }, (_, r) =>
+      Array.from({ length: boxW }, (_, c) => {
+        const rr = r + minR, cc = c + minC;
+        return g[rr][cc] !== "." || gateSet.has(`${rr},${cc}`);
+      })
+    );
+    const boxOk0 = ok0
+      ? Array.from({ length: boxH }, (_, r) => Array.from({ length: boxW }, (_, c) => ok0[minR + r][minC + c]))
+      : null;
+    const t0 = { boxH, boxW, boxG, boxGates, occ, boxOk0 };
+    const t1 = {
+      boxH: boxW,
+      boxW: boxH,
+      boxG: Array.from({ length: boxW }, (_, r) => Array.from({ length: boxH }, (_, c) => boxG[c][r])),
+      boxGates: boxGates.map(([gr, gc]) => [gc, gr]),
+      occ: Array.from({ length: boxW }, (_, r) => Array.from({ length: boxH }, (_, c) => occ[c][r])),
+      boxOk0: boxOk0
+        ? Array.from({ length: boxW }, (_, r) => Array.from({ length: boxH }, (_, c) => boxOk0[c][r]))
+        : null,
+    };
+    return [t0, t1];
+  }
+
+  const COMPACT_SPEC_CACHE = new Map();
+  function getCompactCircuitSpec(circuitId) {
+    if (COMPACT_SPEC_CACHE.has(circuitId)) return COMPACT_SPEC_CACHE.get(circuitId);
+    const raw = buildCompactCircuitRaw(circuitId, null);
+    const numVars = raw.numVars;
+    const baseGateLits = raw.gateCoords.map(([gr, gc]) => {
+      const lits = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (!dr && !dc) continue;
+          const x = raw.g[gr + dr][gc + dc];
+          if (typeof x === "object") lits.push({ v: x.v, s: x.s });
+        }
+      }
+      lits.sort((a, b) => a.v - b.v || b.s - a.s);
+      return lits;
+    });
+    const baseWireWeights = Array(numVars).fill(0);
+    for (let r = 0; r < raw.H; r++) {
+      for (let c = 0; c < raw.W; c++) {
+        const x = raw.g[r][c];
+        if (typeof x === "object") baseWireWeights[x.v] += x.s === 1 ? 1 : -1;
+      }
+    }
+    const baseOk0 = computeOkZeroMask(raw, Array(numVars).fill(0));
+    const baseTight = extractTightBoxes(raw, baseOk0);
+    const spec = {
+      circuitId,
+      numVars,
+      numGates: raw.gateCoords.length,
+      baseGateLits,
+      baseWireWeights,
+      rawH: raw.H,
+      rawW: raw.W,
+      baseTight,
+    };
+    COMPACT_SPEC_CACHE.set(circuitId, spec);
+    return spec;
+  }
+
+  function getCompactVariantIds(difficulty, gateMode, maxRows = null, maxCols = null) {
+    const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
+    if (gateMode === "auto") {
+      const all = [
+        ...COMPACT_VARIANT_POOLS["4"][diff],
+        ...COMPACT_VARIANT_POOLS["5"][diff],
+        ...COMPACT_VARIANT_POOLS["6"][diff],
+        ...COMPACT_VARIANT_POOLS["weighted"][diff],
+      ];
+      if (maxRows != null && maxCols != null) {
+        const fitting = all.filter((id) => {
+          const sp = getCompactCircuitSpec(id);
+          return sp.rawH <= maxRows && sp.rawW <= maxCols;
+        });
+        if (fitting.length > 0) return fitting;
+      }
+      return all;
+    }
+    if (gateMode === "mixed") {
+      return [
+        ...COMPACT_VARIANT_POOLS["4"][diff],
+        ...COMPACT_VARIANT_POOLS["5"][diff],
+        ...COMPACT_VARIANT_POOLS["6"][diff],
+      ];
+    }
+    const pool = COMPACT_VARIANT_POOLS[gateMode] || COMPACT_VARIANT_POOLS["4"];
+    return pool[diff].slice();
+  }
+
+  function pickCompactCircuitId(rng, difficulty, chosenMode, maxRows = null, maxCols = null) {
+    const ids = getCompactVariantIds(difficulty, chosenMode, maxRows, maxCols);
+    return pick(rng, ids);
+  }
+
+  function generateCompactSAT(rng, difficulty, circuitId) {
+    const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
+    const spec = getCompactCircuitSpec(circuitId);
+    const { numVars, numGates, baseGateLits, baseWireWeights } = spec;
+    const activeVars = Array.from({ length: numVars }, (_, i) => i);
+    const totalMasks = 1 << numVars;
+
+    for (let tries = 0; tries < 25000; tries++) {
+      const sInit = Array.from({ length: numVars }, () => (rng() < 0.5 ? 1 : 0));
+      const gateLits = baseGateLits.map((lits) =>
+        lits.map((lit) => ({ v: lit.v, s: lit.s ^ sInit[lit.v] }))
+      );
+      const ks = gateLits.map((lits) => 1 + Math.floor(rng() * (lits.length - 1)));
+      const clauses = gateLits.map((lits, i) => ({ k: ks[i], lits }));
+      const wireWeights = baseWireWeights.map((w, v) => (sInit[v] ? -w : w));
+
+      const sols = [];
+      for (let mask = 0; mask < totalMasks; mask++) {
+        let ok = true;
+        for (let ci = 0; ci < numGates; ci++) {
+          const { k, lits } = clauses[ci];
+          let sum = 0;
+          for (let j = 0; j < lits.length; j++) {
+            if (((mask >> lits[j].v) & 1) === lits[j].s) sum++;
+          }
+          if (sum !== k) { ok = false; break; }
+        }
+        if (ok) {
+          const a = {};
+          for (let i = 0; i < numVars; i++) a[i] = (mask >> i) & 1;
+          sols.push(a);
+          if (sols.length > 2) break;
+        }
+      }
+      if (sols.length !== 1 && sols.length !== 2) continue;
+
+      const weightOf = (a) => {
+        let w = 0;
+        for (let v = 0; v < numVars; v++) w += wireWeights[v] * a[v];
+        return w;
+      };
+      if (sols.length === 2 && weightOf(sols[0]) === weightOf(sols[1])) continue;
+
+      // Strict minimality across all gates
+      const tryIdxs = sols.length === 2 ? (rng() < 0.5 ? [0, 1] : [1, 0]) : [0];
+      let chosenIdx = -1;
+      let chosenDrops = null;
+      for (const si of tryIdxs) {
+        const targetW = weightOf(sols[si]);
+        const dropCounts = [];
+        let allNonRedundant = true;
+        for (let drop = 0; drop < numGates; drop++) {
+          let cnt = 0;
+          for (let mask = 0; mask < totalMasks; mask++) {
+            if (sols.length === 2) {
+              let w = 0;
+              for (let v = 0; v < numVars; v++) w += wireWeights[v] * ((mask >> v) & 1);
+              if (w !== targetW) continue;
+            }
+            let ok = true;
+            for (let ci = 0; ci < numGates; ci++) {
+              if (ci === drop) continue;
+              const { k, lits } = clauses[ci];
+              let sum = 0;
+              for (let j = 0; j < lits.length; j++) {
+                if (((mask >> lits[j].v) & 1) === lits[j].s) sum++;
+              }
+              if (sum !== k) { ok = false; break; }
+            }
+            if (ok) {
+              cnt++;
+              if (cnt >= 2) break;
+            }
+          }
+          if (cnt < 2) { allNonRedundant = false; break; }
+          dropCounts.push(cnt);
+        }
+        if (allNonRedundant) {
+          chosenIdx = si;
+          chosenDrops = dropCounts;
+          break;
+        }
+      }
+      if (chosenIdx < 0) continue;
+
+      const pairwiseForced = countPairwiseForced(clauses);
+      if ((diff === "hard" || diff === "evil") && pairwiseForced > 0) continue;
+
+      const cnf = [];
+      for (const { k, lits } of clauses) cnf.push(...cnfForClause(k, lits));
+      let lookahead1Forced = 0;
+      for (let v = 0; v < numVars; v++) {
+        const r0 = runUnitProp(cnf, new Map([[v, 0]]));
+        const r1 = runUnitProp(cnf, new Map([[v, 1]]));
+        if (r0 === null || r1 === null) lookahead1Forced++;
+      }
+      if (diff === "evil" && lookahead1Forced > 0) continue;
+
+      return {
+        circuitKind: circuitId,
+        numVars,
+        difficulty: diff,
+        activeVars,
+        sInit,
+        ks,
+        clauses,
+        sols,
+        solIdx: chosenIdx,
+        chosenSol: sols[chosenIdx],
+        dropCounts: chosenDrops,
+        pairwiseForced,
+        lookahead1Forced,
+      };
+    }
+    throw new Error(`Failed to sample a ${diff} compact SAT formula for ${circuitId}`);
+  }
+
+  function padBoardToTarget(board, targetH, targetW) {
+    const { H, W, g, gateCoords, wirePitches } = board;
+    if (H >= targetH && W >= targetW) return board;
+    const outH = Math.max(H, targetH);
+    const outW = Math.max(W, targetW);
+    const offR = Math.floor((outH - H) / 2);
+    const offC = Math.floor((outW - W) / 2);
+    const fg = Array.from({ length: outH }, () => Array(outW).fill("."));
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) fg[offR + r][offC + c] = g[r][c];
+    }
+    const fGates = gateCoords.map(([gr, gc]) => [offR + gr, offC + gc]);
+    return { H: outH, W: outW, g: fg, gateCoords: fGates, wirePitches };
+  }
+
   function getTargetBoardSize(difficulty = "hard", gateMode = "5") {
     const diff = difficulty === "normal" || difficulty === "evil" ? difficulty : "hard";
     const gm =
       gateMode === "4" ||
       gateMode === "6" ||
       gateMode === "weighted" ||
-      gateMode === "mixed"
+      gateMode === "mixed" ||
+      gateMode === "auto"
         ? gateMode
         : "5";
+    if (gm === "auto") {
+      if (diff === "normal") return { rows: 16, cols: 26 };
+      if (diff === "hard") return { rows: 18, cols: 29 };
+      return { rows: 20, cols: 30 };
+    }
     if (gm === "4") {
-      if (diff === "normal") return { rows: 27, cols: 30 };
-      if (diff === "hard") return { rows: 36, cols: 40 };
-      return { rows: 36, cols: 45 };
+      if (diff === "normal") return { rows: 15, cols: 26 };
+      if (diff === "hard") return { rows: 17, cols: 29 };
+      return { rows: 20, cols: 30 };
     }
     if (gm === "6") {
-      if (diff === "normal") return { rows: 34, cols: 45 };
-      if (diff === "hard") return { rows: 37, cols: 45 };
-      return { rows: 41, cols: 45 };
+      if (diff === "normal") return { rows: 18, cols: 25 };
+      if (diff === "hard") return { rows: 18, cols: 28 };
+      return { rows: 20, cols: 30 };
     }
     if (gm === "weighted") {
-      if (diff === "evil") return { rows: 38, cols: 51 };
-      return { rows: 38, cols: 48 };
+      if (diff === "normal") return { rows: 18, cols: 27 };
+      if (diff === "hard") return { rows: 18, cols: 30 };
+      return { rows: 20, cols: 30 };
     }
     if (gm === "mixed") {
-      if (diff === "normal") return { rows: 29, cols: 36 };
-      if (diff === "hard") return { rows: 37, cols: 43 };
-      return { rows: 41, cols: 46 };
+      if (diff === "normal") return { rows: 18, cols: 26 };
+      if (diff === "hard") return { rows: 20, cols: 29 };
+      return { rows: 20, cols: 30 };
     }
-    if (diff === "normal") return { rows: 29, cols: 36 };
-    if (diff === "hard") return { rows: 37, cols: 43 };
-    return { rows: 38, cols: 46 };
+    // 5-var Gates
+    if (diff === "normal") return { rows: 18, cols: 26 };
+    if (diff === "hard") return { rows: 20, cols: 29 };
+    return { rows: 20, cols: 30 };
   }
 
   // Computes which 0-cells of rawBoard yield a 100% deterministic single-click cascade.
@@ -3070,148 +3745,275 @@
     return ok0;
   }
 
-  // Returns up to maxResults valid (rot, flipH, flipV, offR, offC) embeddings of rawBoard inside
-  // targetH x targetW such that startCell [sr, sc] lands in a proven 100%-openable 0-cell (or outer moat)!
-  function findEmbeddingsForStartCell(raw, targetH, targetW, startCell, sol, rng, maxResults = 8) {
+  // Helper: check if 3x3 neighborhood around (cr, cc) has zero occupied cells of (box, fh, fv, offR, offC)
+  function isClean3At(box, fh, fv, offR, offC, cr, cc, H, W) {
+    const { boxH, boxW, occ } = box;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const rr = cr + dr, ccc = cc + dc;
+        if (rr < 0 || rr >= H || ccc < 0 || ccc >= W) continue;
+        const br = rr - offR, bc = ccc - offC;
+        if (br >= 0 && br < boxH && bc >= 0 && bc < boxW) {
+          const or = fv ? boxH - 1 - br : br;
+          const oc = fh ? boxW - 1 - bc : bc;
+          if (occ[or][oc]) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Helper: materialize a tight box placement into an H x W board (always extraStartCells = [])
+  function materializeEmbedding(box, fh, fv, offR, offC, H, W, wirePitches) {
+    const { boxH, boxW, boxG, boxGates } = box;
+    const fg = Array.from({ length: H }, () => Array(W).fill("."));
+    for (let br = 0; br < boxH; br++) {
+      for (let bc = 0; bc < boxW; bc++) {
+        const or = fv ? boxH - 1 - br : br;
+        const oc = fh ? boxW - 1 - bc : bc;
+        fg[offR + br][offC + bc] = boxG[or][oc];
+      }
+    }
+    const fGates = boxGates.map(([gr, gc]) => {
+      const br = fv ? boxH - 1 - gr : gr;
+      const bc = fh ? boxW - 1 - gc : gc;
+      return [offR + br, offC + bc];
+    });
+    return {
+      H,
+      W,
+      g: fg,
+      gateCoords: fGates,
+      extraStartCells: [],
+      wirePitches: wirePitches || [],
+    };
+  }
+
+  // Fast pre-check using cached spec.baseTight:
+  //   returns 2 if variant has a 2-cell-moat pure single-click-0 placement at startCell inside targetH x targetW,
+  //   returns 1 if variant has a 1-cell-moat clean3 (0-cell) placement inside targetH x targetW,
+  //   returns 0 otherwise.
+  function checkVariantCoverageAtStart(spec, targetH, targetW, startCell) {
     const [cr, cc] = startCell;
-    // Fast-path: border clicks (within the 2-cell outer moat) always land outside the tight circuit box!
-    const isBorderClick = cr < 2 || cr >= targetH - 2 || cc < 2 || cc >= targetW - 2;
-    const ok0 = sol && !isBorderClick ? computeOkZeroMask(raw, sol) : null;
-    // Build trimmed tight box of rawBoard, and test both (0 deg) and (90 deg transposed) orientations!
-    function extractTight(src) {
-      const { H, W, g, gateCoords } = src;
-      const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
-      let minR = H, maxR = -1, minC = W, maxC = -1;
-      for (let r = 0; r < H; r++) {
-        for (let c = 0; c < W; c++) {
-          if (g[r][c] !== "." || gateSet.has(`${r},${c}`)) {
-            if (r < minR) minR = r;
-            if (r > maxR) maxR = r;
-            if (c < minC) minC = c;
-            if (c > maxC) maxC = c;
+    let hasTier1b = false;
+    for (const box of spec.baseTight) {
+      const { boxH, boxW, boxOk0 } = box;
+      if (boxH + 4 <= targetH && boxW + 4 <= targetW) {
+        for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+          for (let offR = 2; offR <= targetH - boxH - 2; offR++) {
+            for (let offC = 2; offC <= targetW - boxW - 2; offC++) {
+              if (!isClean3At(box, fh, fv, offR, offC, cr, cc, targetH, targetW)) continue;
+              const cbr = cr - offR, cbc = cc - offC;
+              const inBox = cbr >= 0 && cbr < boxH && cbc >= 0 && cbc < boxW;
+              if (!inBox || !boxOk0 || boxOk0[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc]) {
+                return 2;
+              }
+            }
           }
         }
       }
-      const boxH = maxR - minR + 1;
-      const boxW = maxC - minC + 1;
-      const boxG = Array.from({ length: boxH }, (_, r) =>
-        Array.from({ length: boxW }, (_, c) => g[minR + r][minC + c])
-      );
-      const boxGates = gateCoords.map(([gr, gc]) => [gr - minR, gc - minC]);
-      const occ = Array.from({ length: boxH }, (_, r) =>
-        Array.from({ length: boxW }, (_, c) => {
-          const rr = r + minR, cc = c + minC;
-          return g[rr][cc] !== "." || gateSet.has(`${rr},${cc}`);
-        })
-      );
-      const boxOk0 = ok0
-        ? Array.from({ length: boxH }, (_, r) => Array.from({ length: boxW }, (_, c) => ok0[minR + r][minC + c]))
-        : null;
-      return { boxH, boxW, boxG, boxGates, occ, boxOk0 };
+      if (!hasTier1b && boxH + 2 <= targetH && boxW + 2 <= targetW) {
+        for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+          for (let offR = 1; offR <= targetH - boxH - 1 && !hasTier1b; offR++) {
+            for (let offC = 1; offC <= targetW - boxW - 1 && !hasTier1b; offC++) {
+              if (isClean3At(box, fh, fv, offR, offC, cr, cc, targetH, targetW)) {
+                hasTier1b = true;
+              }
+            }
+          }
+        }
+      }
     }
+    return hasTier1b ? 1 : 0;
+  }
 
-    const t0 = extractTight(raw);
-    const t1 = {
-      boxH: t0.boxW,
-      boxW: t0.boxH,
-      boxG: Array.from({ length: t0.boxW }, (_, r) => Array.from({ length: t0.boxH }, (_, c) => t0.boxG[c][r])),
-      boxGates: t0.boxGates.map(([gr, gc]) => [gc, gr]),
-      occ: Array.from({ length: t0.boxW }, (_, r) => Array.from({ length: t0.boxH }, (_, c) => t0.occ[c][r])),
-      boxOk0: t0.boxOk0
-        ? Array.from({ length: t0.boxW }, (_, r) => Array.from({ length: t0.boxH }, (_, c) => t0.boxOk0[c][r]))
-        : null,
-    };
+  // Returns up to maxResults PURE single-click-0 embeddings (extraStartCells = [] ALWAYS!)
+  // of rawBoard strictly inside targetH x targetW such that startCell [sr, sc] has clue 0
+  // and cascades deterministically to 100% of the board alone!
+  function findEmbeddingsForStartCell(raw, targetH, targetW, startCell, sol, rng, maxResults = 6, allowMargin1 = true) {
+    const [cr, cc] = startCell;
+    const isBorderClick = cr < 2 || cr >= targetH - 2 || cc < 2 || cc >= targetW - 2;
+    const ok0 = sol && !isBorderClick ? computeOkZeroMask(raw, sol) : null;
+    const boxes = extractTightBoxes(raw, ok0);
 
-    const tier1 = []; // Single-click ok0 0-cell (opens 100% alone!)
-    const tier2 = []; // Interior 0-cell cavity (3x3 empty) + outer moat corner
-    const tier3 = []; // Any safe '.' cell (1x1 non-wire/non-wall) + outer moat corner
-
-    for (const box of [t0, t1]) {
-      const { boxH, boxW, occ, boxOk0 } = box;
-      // Always keep >= 2 empty border rows/cols around the tight circuit box for unbroken 0-moat!
+    // Tier 1a: 2-cell unbroken outer moat + ok0 === 1 at startCell
+    const tier1a = [];
+    for (const box of boxes) {
+      const { boxH, boxW, boxOk0 } = box;
       if (boxH + 4 > targetH || boxW + 4 > targetW) continue;
       for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
         for (let offR = 2; offR <= targetH - boxH - 2; offR++) {
           for (let offC = 2; offC <= targetW - boxW - 2; offC++) {
+            if (!isClean3At(box, fh, fv, offR, offC, cr, cc, targetH, targetW)) continue;
             const cbr = cr - offR, cbc = cc - offC;
             const inBox = cbr >= 0 && cbr < boxH && cbc >= 0 && cbc < boxW;
-            let clean3 = true;
-            for (let dr = -1; dr <= 1 && clean3; dr++) {
-              for (let dc = -1; dc <= 1 && clean3; dc++) {
-                const rr = cr + dr, ccc = cc + dc;
-                if (rr < 0 || rr >= targetH || ccc < 0 || ccc >= targetW) continue;
-                const br = rr - offR, bc = ccc - offC;
-                if (br >= 0 && br < boxH && bc >= 0 && bc < boxW) {
-                  const or = fv ? boxH - 1 - br : br;
-                  const oc = fh ? boxW - 1 - bc : bc;
-                  if (occ[or][oc]) clean3 = false;
-                }
-              }
-            }
-            if (clean3) {
-              const isOkSingle =
-                !inBox ||
-                !boxOk0 ||
-                !!boxOk0[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc];
-              if (isOkSingle) tier1.push([box, fh, fv, offR, offC, false]);
-              else tier2.push([box, fh, fv, offR, offC, true]);
-            } else if (tier1.length === 0 && tier2.length === 0) {
-              // Safe 1x1 non-wire/non-wall cell inside compact board
-              const isSafeCell =
-                !inBox || !occ[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc];
-              if (isSafeCell) tier3.push([box, fh, fv, offR, offC, true]);
-            }
+            const isOkSingle =
+              !inBox ||
+              !boxOk0 ||
+              !!boxOk0[fv ? boxH - 1 - cbr : cbr][fh ? boxW - 1 - cbc : cbc];
+            if (isOkSingle) tier1a.push([box, fh, fv, offR, offC]);
           }
         }
       }
     }
 
-    const chosenPool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3;
-    for (let i = chosenPool.length - 1; i > 0; i--) {
-      const j = Math.floor(rng() * (i + 1));
-      [chosenPool[i], chosenPool[j]] = [chosenPool[j], chosenPool[i]];
+    if (tier1a.length > 0) {
+      for (let i = tier1a.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [tier1a[i], tier1a[j]] = [tier1a[j], tier1a[i]];
+      }
+      return tier1a
+        .slice(0, maxResults)
+        .map(([box, fh, fv, offR, offC]) =>
+          materializeEmbedding(box, fh, fv, offR, offC, targetH, targetW, raw.wirePitches)
+        );
     }
-    const combined = chosenPool.slice(0, maxResults);
 
-    return combined.map(([box, fh, fv, offR, offC, needsOuterMoat]) => {
-      const { boxH, boxW, boxG, boxGates } = box;
-      const fg = Array.from({ length: targetH }, () => Array(targetW).fill("."));
-      for (let br = 0; br < boxH; br++) {
-        for (let bc = 0; bc < boxW; bc++) {
-          const or = fv ? boxH - 1 - br : br;
-          const oc = fh ? boxW - 1 - bc : bc;
-          fg[offR + br][offC + bc] = boxG[or][oc];
+    // Tier 1b: 1-cell border margin strictly inside targetH x targetW, ONLY accepting placements
+    // where startCell is a 0-cell AND verifySingleClickCascade(..., startCell) passes 100% alone!
+    if (!allowMargin1 || !sol) return [];
+    const cand1b = [];
+    for (const box of boxes) {
+      const { boxH, boxW } = box;
+      if (boxH + 2 > targetH || boxW + 2 > targetW) continue;
+      for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        for (let offR = 1; offR <= targetH - boxH - 1; offR++) {
+          for (let offC = 1; offC <= targetW - boxW - 1; offC++) {
+            const isMargin2 =
+              offR >= 2 && offR <= targetH - boxH - 2 && offC >= 2 && offC <= targetW - boxW - 2;
+            if (isMargin2) continue;
+            if (!isClean3At(box, fh, fv, offR, offC, cr, cc, targetH, targetW)) continue;
+            cand1b.push([box, fh, fv, offR, offC]);
+          }
         }
       }
-      const fGates = boxGates.map(([gr, gc]) => {
-        const br = fv ? boxH - 1 - gr : gr;
-        const bc = fh ? boxW - 1 - gc : gc;
-        return [offR + br, offC + bc];
-      });
-      // When startCell is deep inside a tight circuit ring, pair it with the farthest outer-moat corner
-      let extraStartCells = [];
-      if (needsOuterMoat) {
-        const corners = [
-          [0, 0],
-          [0, targetW - 1],
-          [targetH - 1, 0],
-          [targetH - 1, targetW - 1],
-        ];
-        corners.sort(
-          (a, b) =>
-            Math.abs(b[0] - cr) + Math.abs(b[1] - cc) - (Math.abs(a[0] - cr) + Math.abs(a[1] - cc))
-        );
-        extraStartCells = [corners[0]];
+    }
+    for (let i = cand1b.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [cand1b[i], cand1b[j]] = [cand1b[j], cand1b[i]];
+    }
+
+    const verified1b = [];
+    const maxCheck = Math.min(cand1b.length, 48);
+    for (let ci = 0; ci < maxCheck && verified1b.length < maxResults; ci++) {
+      const [box, fh, fv, offR, offC] = cand1b[ci];
+      const emb = materializeEmbedding(box, fh, fv, offR, offC, targetH, targetW, raw.wirePitches);
+      const mines = Array.from({ length: targetH }, (_, r) =>
+        Array.from({ length: targetW }, (_, c) => {
+          const x = emb.g[r][c];
+          if (x === "M") return 1;
+          if (typeof x === "object" && x.v !== undefined) return sol[x.v] === x.s ? 1 : 0;
+          return 0;
+        })
+      );
+      const nums = computeNumbers(targetH, targetW, mines);
+      if (nums[cr][cc] !== 0) continue;
+      try {
+        if (verifySingleClickCascade(targetH, targetW, emb.g, nums, mines, startCell, false).ok) {
+          verified1b.push(emb);
+        }
+      } catch (_e) {
+        // reject
       }
-      return {
-        H: targetH,
-        W: targetW,
-        g: fg,
-        gateCoords: fGates,
-        extraStartCells,
-        wirePitches: raw.wirePitches || [],
-      };
-    });
+    }
+    return verified1b;
+  }
+
+  // Phase-2 Minimal-Expansion Fallback (ONLY used when ZERO parametric variants fit a pure
+  // single-click-0 at startCell inside targetH x targetW):
+  // Keeps startCell at the EXACT same [cr, cc] coordinates with a full 2-cell unbroken 0-moat,
+  // choosing the minimum-area (expH x expW) placement across interior ok0 shifts and exterior sides!
+  function findMinimalExpandedEmbeddings(raw, targetH, targetW, startCell, sol, rng, maxResults = 4) {
+    const [cr, cc] = startCell;
+    const ok0 = computeOkZeroMask(raw, sol);
+    const boxes = extractTightBoxes(raw, ok0);
+    const bestCands = [];
+    let bestArea = Infinity;
+    let bestMaxDim = Infinity;
+
+    function consider(box, fh, fv, offR, offC, expH, expW) {
+      if (offR < 2 || offC < 2 || offR + box.boxH > expH - 2 || offC + box.boxW > expW - 2) return;
+      const area = expH * expW;
+      const maxDim = Math.max(expH, expW);
+      if (area > bestArea || (area === bestArea && maxDim > bestMaxDim)) return;
+      if (!isClean3At(box, fh, fv, offR, offC, cr, cc, expH, expW)) return;
+      const cbr = cr - offR, cbc = cc - offC;
+      const inBox = cbr >= 0 && cbr < box.boxH && cbc >= 0 && cbc < box.boxW;
+      if (inBox && (!box.boxOk0 || !box.boxOk0[fv ? box.boxH - 1 - cbr : cbr][fh ? box.boxW - 1 - cbc : cbc])) {
+        return;
+      }
+      if (area < bestArea || (area === bestArea && maxDim < bestMaxDim)) {
+        bestArea = area;
+        bestMaxDim = maxDim;
+        bestCands.length = 0;
+      }
+      bestCands.push([box, fh, fv, offR, offC, expH, expW]);
+    }
+
+    for (const box of boxes) {
+      const { boxH, boxW, boxOk0 } = box;
+      for (const [fh, fv] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        // 1. Interior ok0 cavity shift (often expands by only +1..+3 rows/cols!)
+        if (boxOk0) {
+          for (let or = 0; or < boxH; or++) {
+            for (let oc = 0; oc < boxW; oc++) {
+              if (!boxOk0[or][oc]) continue;
+              const br = fv ? boxH - 1 - or : or;
+              const bc = fh ? boxW - 1 - oc : oc;
+              const offR = cr - br;
+              const offC = cc - bc;
+              if (offR < 2 || offC < 2) continue;
+              const expH = Math.max(targetH, offR + boxH + 2);
+              const expW = Math.max(targetW, offC + boxW + 2);
+              consider(box, fh, fv, offR, offC, expH, expW);
+            }
+          }
+        }
+        // 2. Exterior moat placements (strictly below / right / above / left of startCell)
+        {
+          // Below cr
+          const offR = cr + 2;
+          const expH = Math.max(targetH, offR + boxH + 2);
+          const expW = Math.max(targetW, boxW + 4);
+          const offC = Math.max(2, Math.floor((expW - boxW) / 2));
+          consider(box, fh, fv, offR, offC, expH, expW);
+        }
+        {
+          // Right of cc
+          const offC = cc + 2;
+          const expW = Math.max(targetW, offC + boxW + 2);
+          const expH = Math.max(targetH, boxH + 4);
+          const offR = Math.max(2, Math.floor((expH - boxH) / 2));
+          consider(box, fh, fv, offR, offC, expH, expW);
+        }
+        if (cr >= boxH + 3) {
+          // Above cr
+          const offR = 2;
+          const expH = Math.max(targetH, cr + 2);
+          const expW = Math.max(targetW, boxW + 4);
+          const offC = Math.max(2, Math.floor((expW - boxW) / 2));
+          consider(box, fh, fv, offR, offC, expH, expW);
+        }
+        if (cc >= boxW + 3) {
+          // Left of cc
+          const offC = 2;
+          const expW = Math.max(targetW, cc + 2);
+          const expH = Math.max(targetH, boxH + 4);
+          const offR = Math.max(2, Math.floor((expH - boxH) / 2));
+          consider(box, fh, fv, offR, offC, expH, expW);
+        }
+      }
+    }
+
+    for (let i = bestCands.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [bestCands[i], bestCands[j]] = [bestCands[j], bestCands[i]];
+    }
+    return bestCands
+      .slice(0, maxResults)
+      .map(([box, fh, fv, offR, offC, expH, expW]) =>
+        materializeEmbedding(box, fh, fv, offR, offC, expH, expW, raw.wirePitches)
+      );
   }
 
   // Place 1 or 2 compact 2x4 corner inequality gadgets:
@@ -3405,7 +4207,7 @@
           if (g[r][c] === "C") { g[r][c] = "."; mines[r][c] = 0; }
         }
         const cleanNums = computeNumbers(H, W, mines);
-        const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, false);
+        const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, true);
         return { numbers: cleanNums, cascade: cleanCasc };
       }
     }
@@ -3415,7 +4217,7 @@
       if (g[r][c] === "C") { g[r][c] = "."; mines[r][c] = 0; }
     }
     const cleanNums = computeNumbers(H, W, mines);
-    const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, false);
+    const cleanCasc = verifySingleClickCascade(H, W, g, cleanNums, mines, startCell, true);
     return { numbers: cleanNums, cascade: cleanCasc };
   }
 
@@ -3564,6 +4366,165 @@
     return out;
   }
 
+  // Exact cell-level Minesweeper uniqueness verifier (ignores wire labels completely!).
+  // Given ONLY the opened clue cells, flagged deterministic walls, and exact remaining mine count,
+  // proves that there is STRICTLY 1 valid mine assignment over all unknown cells (and that it
+  // matches expectedMines).
+  function verifyCellLevelUnique(H, W, numbers, opened, flagged, totalRemMines, expectedMines) {
+    const unkCells = [];
+    const cellToIdx = new Map();
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (!opened[r][c] && !flagged[r][c]) {
+          cellToIdx.set(r * W + c, unkCells.length);
+          unkCells.push([r, c]);
+        }
+      }
+    }
+    const N = unkCells.length;
+    const cons = [];
+    const cellCons = Array.from({ length: N }, () => []);
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (!opened[r][c]) continue;
+        let fl = 0;
+        const vars = [];
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = r + dr, nc = c + dc;
+            if (nr < 0 || nr >= H || nc < 0 || nc >= W) continue;
+            if (flagged[nr][nc]) fl++;
+            else if (!opened[nr][nc]) vars.push(cellToIdx.get(nr * W + nc));
+          }
+        }
+        if (vars.length > 0) {
+          const ci = cons.length;
+          cons.push({ vars, target: numbers[r][c] - fl });
+          for (const vi of vars) cellCons[vi].push(ci);
+        }
+      }
+    }
+
+    const val = new Int8Array(N).fill(-1);
+    const consSum = new Int32Array(cons.length);
+    const consUnk = new Int32Array(cons.length);
+    for (let i = 0; i < cons.length; i++) consUnk[i] = cons[i].vars.length;
+
+    let solCount = 0;
+    let firstSol = null;
+    let nodes = 0;
+    const MAX_NODES = 100000;
+
+    function assign(vi, v, trail) {
+      val[vi] = v;
+      trail.push(vi);
+      let ok = true;
+      for (const ci of cellCons[vi]) {
+        consSum[ci] += v;
+        consUnk[ci]--;
+        if (consSum[ci] > cons[ci].target || consSum[ci] + consUnk[ci] < cons[ci].target) {
+          ok = false;
+        }
+      }
+      return ok;
+    }
+
+    function undo(trail, mark) {
+      while (trail.length > mark) {
+        const vi = trail.pop();
+        const v = val[vi];
+        val[vi] = -1;
+        for (const ci of cellCons[vi]) {
+          consSum[ci] -= v;
+          consUnk[ci]++;
+        }
+      }
+    }
+
+    function propagate(trail) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let ci = 0; ci < cons.length; ci++) {
+          if (consUnk[ci] === 0) continue;
+          const rem = cons[ci].target - consSum[ci];
+          if (rem < 0 || rem > consUnk[ci]) return false;
+          if (rem === 0 || rem === consUnk[ci]) {
+            const force = rem === 0 ? 0 : 1;
+            for (const vi of cons[ci].vars) {
+              if (val[vi] === -1) {
+                if (!assign(vi, force, trail)) return false;
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+      return true;
+    }
+
+    function dfs(trail, assignedMines, assignedCount) {
+      if (solCount >= 2 || ++nodes > MAX_NODES) return;
+      const remUnk = N - assignedCount;
+      if (assignedMines > totalRemMines || assignedMines + remUnk < totalRemMines) return;
+
+      let pickV = -1;
+      let bestScore = 1e9;
+      for (let ci = 0; ci < cons.length; ci++) {
+        if (consUnk[ci] > 0 && consUnk[ci] < bestScore) {
+          bestScore = consUnk[ci];
+          for (const vi of cons[ci].vars) {
+            if (val[vi] === -1) { pickV = vi; break; }
+          }
+          if (bestScore === 2) break;
+        }
+      }
+      if (pickV === -1) {
+        for (let i = 0; i < N; i++) {
+          if (val[i] === -1) { pickV = i; break; }
+        }
+      }
+      if (pickV === -1) {
+        if (assignedMines === totalRemMines) {
+          solCount++;
+          if (solCount === 1) firstSol = Int8Array.from(val);
+        }
+        return;
+      }
+
+      for (let tryVal = 0; tryVal <= 1; tryVal++) {
+        const mark = trail.length;
+        if (assign(pickV, tryVal, trail) && propagate(trail)) {
+          let m = assignedMines;
+          let cnt = assignedCount;
+          for (let k = mark; k < trail.length; k++) {
+            m += val[trail[k]];
+            cnt++;
+          }
+          dfs(trail, m, cnt);
+        }
+        undo(trail, mark);
+        if (solCount >= 2 || nodes > MAX_NODES) return;
+      }
+    }
+
+    const trail = [];
+    if (propagate(trail)) {
+      let m = 0;
+      for (let k = 0; k < trail.length; k++) m += val[trail[k]];
+      dfs(trail, m, trail.length);
+    }
+    if (nodes > MAX_NODES || solCount !== 1 || !firstSol) return false;
+    if (expectedMines) {
+      for (let i = 0; i < N; i++) {
+        const [r, c] = unkCells[i];
+        if (firstSol[i] !== expectedMines[r][c]) return false;
+      }
+    }
+    return true;
+  }
+
   function generateEvilPuzzle(inputSeed, difficulty = "hard", gateMode = "4") {
     let seedArg = inputSeed;
     let diff = difficulty;
@@ -3590,13 +4551,13 @@
       seedArg = undefined;
       if (
         typeof difficulty === "string" &&
-        ["4", "5", "6", "weighted", "mixed"].includes(difficulty)
+        ["4", "5", "6", "weighted", "mixed", "auto"].includes(difficulty)
       ) {
         gMode = difficulty;
       }
     }
     diff = diff === "normal" || diff === "evil" ? diff : "hard";
-    gMode = ["4", "5", "6", "weighted", "mixed"].includes(gMode) ? gMode : "4";
+    gMode = ["4", "5", "6", "weighted", "mixed", "auto"].includes(gMode) ? gMode : "4";
 
     const seed =
       typeof seedArg === "number" && Number.isFinite(seedArg)
@@ -3604,48 +4565,108 @@
         : ((Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0);
     const rng = mulberry32(seed);
 
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const defSize = getTargetBoardSize(diff, gMode);
-      const tH = reqRows || defSize.rows;
-      const tW = reqCols || defSize.cols;
-      const isInteriorClick =
-        reqStartCell &&
-        reqStartCell[0] >= 4 &&
-        reqStartCell[0] <= tH - 5 &&
-        reqStartCell[1] >= 4 &&
-        reqStartCell[1] <= tW - 5;
+    const defSize = getTargetBoardSize(diff, gMode);
+    const tH = reqRows || defSize.rows;
+    const tW = reqCols || defSize.cols;
 
-      let chosenMode = gMode;
-      if (gMode === "mixed") {
-        chosenMode =
-          diff === "evil" ? pick(rng, ["4", "5", "6"]) : pick(rng, ["4", "5"]);
+    function shuffleInPlace(arr) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
       }
-      // On Hard, mix Roof-Sharing Parallel-Chord circuits (pitch=1 touching & pitch=2) with compact asymmetric circuits!
-      const use4Chord = chosenMode === "4" && diff === "hard" && rng() < 0.5;
-      const use5Chord = chosenMode === "5" && diff === "hard" && rng() < 0.45;
-      const use6Chord = chosenMode === "6" && diff === "hard" && rng() < 0.45;
-      const chordAllowFlip = true;
+      return arr;
+    }
 
-      // Stage 1: Generate a random SAT problem at the requested difficulty & topology
-      let sat;
-      if (use6Chord) sat = generateRandomSAT6VarChord(rng, diff);
-      else if (chosenMode === "6") sat = generateRandomSAT6Var(rng, diff);
-      else if (chosenMode === "weighted") sat = generateRandomSATWeighted(rng, diff);
-      else if (use5Chord) sat = generateRandomSAT5VarChord(rng, diff);
-      else if (chosenMode === "5") sat = generateRandomSAT5Var(rng, diff);
-      else if (use4Chord) sat = generateRandomSATChord(rng, diff, chordAllowFlip);
-      else sat = generateRandomSAT(rng, diff);
-      const numVars = sat.numVars || 8;
+    // Build ordered (circuitId, mode) trial schedule:
+    //   - With reqStartCell: try ALL parametric variants (across 4/5/6 in mixed mode!) that fit a
+    //     pure single-click-0 strictly inside (tH, tW) FIRST (2-cell moat -> 1-cell moat), and ONLY
+    //     fall back to minimal-area expansion if zero variants can carve a 0 at startCell in (tH, tW).
+    //   - Without reqStartCell: sample random variants (balanced across 4/5/6 in mixed mode).
+    const trials = [];
+    if (reqStartCell) {
+      const sr = Math.max(0, Math.min(tH - 1, reqStartCell[0]));
+      const sc = Math.max(0, Math.min(tW - 1, reqStartCell[1]));
+      const scPt = [sr, sc];
 
-      // Stage 2: Compile the SAT problem into a compact asymmetric Minesweeper board (no unnecessary bloat!)
-      let rawBoard;
-      if (use6Chord) rawBoard = build6VarChordBoardFromSAT(sat, rng);
-      else if (chosenMode === "6") rawBoard = build6VarBoardFromSAT(sat, rng, false);
-      else if (chosenMode === "weighted") rawBoard = buildWeightedBoardFromSAT(sat, rng, false);
-      else if (use5Chord) rawBoard = build5VarChordBoardFromSAT(sat, rng);
-      else if (chosenMode === "5") rawBoard = build5VarBoardFromSAT(sat, rng, false);
-      else if (use4Chord) rawBoard = buildChordParallelBoardFromSAT(sat, rng);
-      else rawBoard = buildBoardFromSAT(sat, rng, false);
+      // Interleave modes evenly when gMode === "mixed" or "auto" so fitting gate families are balanced
+      const baseModes =
+        gMode === "auto"
+          ? ["4", "5", "6", "weighted"]
+          : gMode === "mixed"
+          ? ["4", "5", "6"]
+          : [gMode];
+      const modeList = shuffleInPlace(baseModes.slice());
+      const perModeLists = modeList
+        .map((m) => {
+          const allIds = getCompactVariantIds(diff, m);
+          if (gMode === "auto") {
+            const fit = allIds.filter((id) => {
+              const sp = getCompactCircuitSpec(id);
+              return sp.rawH <= tH && sp.rawW <= tW;
+            });
+            return shuffleInPlace(fit);
+          }
+          return shuffleInPlace(allIds);
+        })
+        .filter((a) => a.length > 0);
+      if (perModeLists.length === 0) {
+        perModeLists.push(shuffleInPlace(getCompactVariantIds(diff, gMode)));
+      }
+      const orderedIds = [];
+      const maxLen = Math.max(...perModeLists.map((a) => a.length));
+      for (let idx = 0; idx < maxLen; idx++) {
+        for (const list of perModeLists) {
+          if (idx < list.length) orderedIds.push(list[idx]);
+        }
+      }
+
+      const tier2Ids = [];
+      const tier1Ids = [];
+      for (const cid of orderedIds) {
+        const cov = checkVariantCoverageAtStart(getCompactCircuitSpec(cid), tH, tW, scPt);
+        if (cov === 2) tier2Ids.push(cid);
+        else if (cov === 1) tier1Ids.push(cid);
+      }
+
+      // Phase 1a: 2-cell moat strictly inside tH x tW
+      for (const cid of tier2Ids) trials.push({ cid, phase: "1a" });
+      // Phase 1b: 1-cell moat strictly inside tH x tW (verified pure single-click 0!)
+      for (const cid of tier1Ids) trials.push({ cid, phase: "1b" });
+      for (const cid of tier2Ids) trials.push({ cid, phase: "1b" });
+      // Phase 2: minimal-expansion fallback (prefer smallest box area first)
+      const byArea = orderedIds.slice().sort((a, b) => {
+        const sa = getCompactCircuitSpec(a);
+        const sb = getCompactCircuitSpec(b);
+        return sa.rawH * sa.rawW - sb.rawH * sb.rawW;
+      });
+      for (const cid of byArea) trials.push({ cid, phase: "2" });
+    } else {
+      if (gMode === "auto") {
+        const fittingByMode = ["4", "5", "6", "weighted"]
+          .map((m) =>
+            getCompactVariantIds(diff, m).filter((id) => {
+              const sp = getCompactCircuitSpec(id);
+              return sp.rawH <= tH && sp.rawW <= tW;
+            })
+          )
+          .filter((a) => a.length > 0);
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const group = fittingByMode.length > 0 ? pick(rng, fittingByMode) : getCompactVariantIds(diff, "auto");
+          trials.push({ cid: pick(rng, group), phase: "default" });
+        }
+      } else {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const chosenMode = gMode === "mixed" ? pick(rng, ["4", "5", "6"]) : gMode;
+          trials.push({ cid: pickCompactCircuitId(rng, diff, chosenMode), phase: "default" });
+        }
+      }
+    }
+
+    for (const trial of trials) {
+      const circuitId = trial.cid;
+      const sat = generateCompactSAT(rng, diff, circuitId);
+      const numVars = sat.numVars;
+      const rawBoard = buildCompactCircuitRaw(circuitId, sat.sInit);
 
       let candidates;
       let startCell;
@@ -3653,23 +4674,43 @@
         const sr = Math.max(0, Math.min(tH - 1, reqStartCell[0]));
         const sc = Math.max(0, Math.min(tW - 1, reqStartCell[1]));
         startCell = [sr, sc];
-        candidates = findEmbeddingsForStartCell(rawBoard, tH, tW, startCell, sat.chosenSol, rng, 6);
+        if (trial.phase === "1a") {
+          candidates = findEmbeddingsForStartCell(rawBoard, tH, tW, startCell, sat.chosenSol, rng, 4, false);
+        } else if (trial.phase === "1b") {
+          candidates = findEmbeddingsForStartCell(rawBoard, tH, tW, startCell, sat.chosenSol, rng, 4, true);
+        } else {
+          candidates = findMinimalExpandedEmbeddings(rawBoard, tH, tW, startCell, sat.chosenSol, rng, 4);
+        }
         if (candidates.length === 0) continue;
       } else {
         const flipH = rng() < 0.5;
         const flipV = rng() < 0.5;
-        candidates = [orientBoard(rawBoard, flipH, flipV)];
+        candidates = [padBoardToTarget(orientBoard(rawBoard, flipH, flipV), tH, tW)];
         startCell = [0, 0];
       }
 
-      for (const board of candidates) {
-      const { H, W, g, gateCoords } = board;
-      const extraStartCells = Array.isArray(board.extraStartCells) ? board.extraStartCells : [];
-      const allStartCells = [startCell, ...extraStartCells];
+      for (const origBoard of candidates) {
+      // Try with optional corner inequality gadget(s) first; if a tight 1-cell border pinches it, retry cleanly without ineq.
+      const baseWantIneq = enableInequality
+        ? sat.sols.length === 2
+          ? rng() < 0.75
+            ? 1
+            : 2
+          : rng() < 0.65
+          ? 1
+          : 0
+        : 0;
+      const ineqAttempts = baseWantIneq > 0 ? [baseWantIneq, 0] : [0];
+      for (const wantIneq of ineqAttempts) {
+      const H = origBoard.H;
+      const W = origBoard.W;
+      const g = origBoard.g.map((row) => row.slice());
+      const gateCoords = origBoard.gateCoords;
+      const extraStartCells = [];
+      const allStartCells = [startCell];
       const gateSet = new Set(gateCoords.map(([r, c]) => `${r},${c}`));
 
       // Optional Corner Inequality Gadgets (>= n mines, uniquely solved at = n!)
-      const wantIneq = enableInequality ? (sat.sols.length === 2 ? (rng() < 0.75 ? 1 : 2) : (rng() < 0.65 ? 1 : 0)) : 0;
       const ineqGadgets = placeCornerInequalityGadgets(H, W, g, gateSet, allStartCells, wantIneq, rng);
 
       // Verify zero symbolic leakage on all non-gate '.' cells (for circuit wires)
@@ -3755,9 +4796,10 @@
 
       // First verify base circuit + corner inequalities without clutter
       const baseNumbers = computeNumbers(H, W, mines);
+      if (baseNumbers[startCell[0]][startCell[1]] !== 0) continue;
       let gateOk = true;
       const gatesOut = [];
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < gateCoords.length; i++) {
         const [gr, gc] = gateCoords[i];
         let mNbs = 0;
         const compiledLits = [];
@@ -3814,7 +4856,7 @@
 
       let baseCascade;
       try {
-        baseCascade = verifySingleClickCascade(H, W, g, baseNumbers, mines, allStartCells, false);
+        baseCascade = verifySingleClickCascade(H, W, g, baseNumbers, mines, allStartCells, true);
       } catch (_err) {
         continue;
       }
@@ -3835,9 +4877,21 @@
           }
         }
       }
+      if (numbers[startCell[0]][startCell[1]] !== 0) continue;
 
       const clutterCount = clutterMines.length;
       const targetMines = mineCounts[solIdx] + ineqMinMines + clutterCount;
+
+      // Exact cell-level Minesweeper uniqueness verification on the final compiled grid!
+      let flaggedCount = 0;
+      for (let r = 0; r < H; r++) {
+        for (let c = 0; c < W; c++) {
+          if (cascade.flagged[r][c]) flaggedCount++;
+        }
+      }
+      if (!verifyCellLevelUnique(H, W, numbers, cascade.opened, cascade.flagged, targetMines - flaggedCount, mines)) {
+        continue;
+      }
       const altLocalMines =
         sat.sols.length === 2 ? mineCounts[1 - solIdx] + ineqMinMines + clutterCount : null;
       const ineqSafeCount = ineqGadgets.length * 2; // 2 safe + 1 mine per 1-or-2 gadget
@@ -3848,7 +4902,7 @@
         seed,
         difficulty: diff,
         circuitKind: sat.circuitKind,
-        wirePitches: Array.isArray(board.wirePitches) ? board.wirePitches : [],
+        wirePitches: Array.isArray(origBoard.wirePitches) ? origBoard.wirePitches : [],
         maxGateDeg,
         title: `Random SAT Minesweeper (${diff}, max ${maxGateDeg}-var gates) #${seed}`,
         rows: H,
@@ -3890,17 +4944,639 @@
         },
       };
       }
+      }
     }
 
     throw new Error("Failed to compile a verified random SAT Minesweeper puzzle");
   }
 
+  // Evil Anti-Guess Solver:
+  // Given the currently revealed cells, clue numbers, total mine count, and a clicked covered cell
+  // (targetR, targetC), finds ANY valid mine placement M (H x W of 0/1) consistent with all
+  // revealed clues and totalMines such that M[targetR][targetC] === 1.
+  // Returns M if (targetR, targetC) was a guess (can be a mine), or null if provably safe.
+  function findEvilCounterexample(H, W, totalMines, trueMines, numbers, revealed, targetR, targetC) {
+    if (targetR < 0 || targetR >= H || targetC < 0 || targetC >= W) return null;
+    if (revealed[targetR][targetC]) return null;
+
+    function verifyCounterexample(M) {
+      if (!M || M[targetR][targetC] !== 1) return false;
+      let sumAll = 0;
+      for (let r = 0; r < H; r++) {
+        for (let c = 0; c < W; c++) {
+          const v = M[r][c];
+          if (v !== 0 && v !== 1) return false;
+          sumAll += v;
+          if (revealed[r][c]) {
+            if (v !== 0) return false;
+            let adj = 0;
+            for (let dr = -1; dr <= 1; dr++) {
+              for (let dc = -1; dc <= 1; dc++) {
+                if (dr === 0 && dc === 0) continue;
+                const nr = r + dr, nc = c + dc;
+                if (nr >= 0 && nr < H && nc >= 0 && nc < W) adj += M[nr][nc];
+              }
+            }
+            if (adj !== numbers[r][c]) return false;
+          }
+        }
+      }
+      return sumAll === totalMines;
+    }
+
+    // Fast path: if the true board already puts a mine there, it is immediately consistent
+    if (trueMines && trueMines[targetR][targetC] === 1) {
+      const M = trueMines.map((row) => row.slice());
+      if (verifyCounterexample(M)) return M;
+    }
+
+    // Partition covered cells into Frontier (touching >= 1 revealed cell) and Interior (touching 0)
+    const isFrontier = Array.from({ length: H }, () => new Uint8Array(W));
+    const frontierCells = [];
+    const frontierIdx = new Map();
+    const interiorCells = [];
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (revealed[r][c]) continue;
+        let touchesRev = false;
+        for (let dr = -1; dr <= 1 && !touchesRev; dr++) {
+          for (let dc = -1; dc <= 1 && !touchesRev; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < H && nc >= 0 && nc < W && revealed[nr][nc]) {
+              touchesRev = true;
+            }
+          }
+        }
+        if (touchesRev) {
+          isFrontier[r][c] = 1;
+          frontierIdx.set(r * W + c, frontierCells.length);
+          frontierCells.push([r, c]);
+        } else {
+          interiorCells.push([r, c]);
+        }
+      }
+    }
+
+    const isInteriorTarget = isFrontier[targetR][targetC] === 0;
+    let otherInterior = interiorCells;
+
+    if (isInteriorTarget) {
+      // O(1) swap if trueMines has any mine in the interior region
+      if (trueMines) {
+        for (let i = 0; i < interiorCells.length; i++) {
+          const [ir, ic] = interiorCells[i];
+          if (trueMines[ir][ic] === 1) {
+            const M = trueMines.map((row) => row.slice());
+            M[ir][ic] = 0;
+            M[targetR][targetC] = 1;
+            if (verifyCounterexample(M)) return M;
+            break;
+          }
+        }
+      }
+      otherInterior = interiorCells.filter(([r, c]) => r !== targetR || c !== targetC);
+    }
+
+    const minTargetF = isInteriorTarget
+      ? totalMines - 1 - otherInterior.length
+      : totalMines - otherInterior.length;
+    const maxTargetF = isInteriorTarget ? totalMines - 1 : totalMines;
+
+    function buildFullBoard(fVal) {
+      const M = Array.from({ length: H }, () => Array(W).fill(0));
+      let used = 0;
+      for (let i = 0; i < frontierCells.length; i++) {
+        const v = fVal[i];
+        if (v !== 0 && v !== 1) return null;
+        const [r, c] = frontierCells[i];
+        M[r][c] = v;
+        used += v;
+      }
+      if (isInteriorTarget) {
+        M[targetR][targetC] = 1;
+        used++;
+      }
+      let need = totalMines - used;
+      if (need < 0 || need > otherInterior.length) return null;
+      // Prefer placing interior mines on cells that were mines in trueMines for natural display
+      if (need > 0 && trueMines) {
+        for (let i = 0; i < otherInterior.length && need > 0; i++) {
+          const [r, c] = otherInterior[i];
+          if (trueMines[r][c] === 1 && M[r][c] === 0) {
+            M[r][c] = 1;
+            need--;
+          }
+        }
+      }
+      for (let i = 0; i < otherInterior.length && need > 0; i++) {
+        const [r, c] = otherInterior[i];
+        if (M[r][c] === 0) {
+          M[r][c] = 1;
+          need--;
+        }
+      }
+      return verifyCounterexample(M) ? M : null;
+    }
+
+    const FN = frontierCells.length;
+    if (FN === 0) {
+      if (isInteriorTarget && minTargetF <= 0 && 0 <= maxTargetF) {
+        return buildFullBoard(new Int8Array(0));
+      }
+      return null;
+    }
+
+    // Build deduplicated frontier constraints from every revealed cell touching >= 1 frontier cell
+    const allCons = [];
+    const conKeyMap = new Map();
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (!revealed[r][c]) continue;
+        const vars = [];
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < H && nc >= 0 && nc < W && isFrontier[nr][nc]) {
+              vars.push(frontierIdx.get(nr * W + nc));
+            }
+          }
+        }
+        if (vars.length === 0) continue;
+        vars.sort((a, b) => a - b);
+        const target = numbers[r][c];
+        const key = vars.join(",");
+        if (conKeyMap.has(key)) {
+          if (conKeyMap.get(key) !== target) return null;
+        } else {
+          conKeyMap.set(key, target);
+          allCons.push({ vars, target });
+        }
+      }
+    }
+
+    // Fixpoint unit propagation + 1-2 coupled / subset deduction
+    const val = new Int8Array(FN).fill(-1);
+    if (!isInteriorTarget) {
+      val[frontierIdx.get(targetR * W + targetC)] = 1;
+    }
+
+    let propChanged = true;
+    while (propChanged) {
+      propChanged = false;
+      // 1. Unit propagation
+      let unitChanged = true;
+      while (unitChanged) {
+        unitChanged = false;
+        for (let ci = 0; ci < allCons.length; ci++) {
+          const con = allCons[ci];
+          let sum1 = 0;
+          const unk = [];
+          for (let k = 0; k < con.vars.length; k++) {
+            const vi = con.vars[k];
+            if (val[vi] === 1) sum1++;
+            else if (val[vi] === -1) unk.push(vi);
+          }
+          const rem = con.target - sum1;
+          if (rem < 0 || rem > unk.length) return null;
+          if (unk.length > 0 && (rem === 0 || rem === unk.length)) {
+            const f = rem === 0 ? 0 : 1;
+            for (let k = 0; k < unk.length; k++) val[unk[k]] = f;
+            unitChanged = true;
+            propChanged = true;
+          }
+        }
+      }
+
+      // 2. Pairwise coupled / subset deduction on active reduced constraints
+      const activeMap = new Map();
+      for (let ci = 0; ci < allCons.length; ci++) {
+        const con = allCons[ci];
+        let sum1 = 0;
+        const unk = [];
+        for (let k = 0; k < con.vars.length; k++) {
+          const vi = con.vars[k];
+          if (val[vi] === 1) sum1++;
+          else if (val[vi] === -1) unk.push(vi);
+        }
+        if (unk.length === 0) continue;
+        const rem = con.target - sum1;
+        const key = unk.join(",");
+        if (activeMap.has(key)) {
+          if (activeMap.get(key).rem !== rem) return null;
+        } else {
+          activeMap.set(key, { vars: unk, rem });
+        }
+      }
+
+      const active = Array.from(activeMap.values());
+      const byVar = new Map();
+      for (let i = 0; i < active.length; i++) {
+        const vs = active[i].vars;
+        for (let k = 0; k < vs.length; k++) {
+          let arr = byVar.get(vs[k]);
+          if (!arr) { arr = []; byVar.set(vs[k], arr); }
+          arr.push(i);
+        }
+      }
+
+      let foundDeduction = false;
+      const newDerived = [];
+      for (let i = 0; i < active.length && !foundDeduction; i++) {
+        const s1 = active[i].vars;
+        const r1 = active[i].rem;
+        const set1 = new Set(s1);
+        const cands = new Set();
+        for (let k = 0; k < s1.length; k++) {
+          const list = byVar.get(s1[k]);
+          for (let m = 0; m < list.length; m++) {
+            if (list[m] > i) cands.add(list[m]);
+          }
+        }
+        for (const j of cands) {
+          const s2 = active[j].vars;
+          const r2 = active[j].rem;
+          const set2 = new Set(s2);
+          const only1 = [];
+          const only2 = [];
+          for (let k = 0; k < s1.length; k++) if (!set2.has(s1[k])) only1.push(s1[k]);
+          for (let k = 0; k < s2.length; k++) if (!set1.has(s2[k])) only2.push(s2[k]);
+
+          if (r2 - r1 > only2.length || r1 - r2 > only1.length) return null;
+
+          if (r2 - r1 === only2.length && (only2.length > 0 || only1.length > 0)) {
+            for (let k = 0; k < only2.length; k++) val[only2[k]] = 1;
+            for (let k = 0; k < only1.length; k++) val[only1[k]] = 0;
+            propChanged = true;
+            foundDeduction = true;
+            break;
+          }
+          if (r1 - r2 === only1.length && (only1.length > 0 || only2.length > 0)) {
+            for (let k = 0; k < only1.length; k++) val[only1[k]] = 1;
+            for (let k = 0; k < only2.length; k++) val[only2[k]] = 0;
+            propChanged = true;
+            foundDeduction = true;
+            break;
+          }
+          if (only1.length === 0 && only2.length > 0 && only2.length <= 6 && allCons.length + newDerived.length < 2500) {
+            const dKey = only2.join(",");
+            if (!conKeyMap.has(dKey)) {
+              conKeyMap.set(dKey, r2 - r1);
+              newDerived.push({ vars: only2, target: r2 - r1 });
+            }
+          } else if (only2.length === 0 && only1.length > 0 && only1.length <= 6 && allCons.length + newDerived.length < 2500) {
+            const dKey = only1.join(",");
+            if (!conKeyMap.has(dKey)) {
+              conKeyMap.set(dKey, r1 - r2);
+              newDerived.push({ vars: only1, target: r1 - r2 });
+            }
+          }
+        }
+      }
+      if (!foundDeduction && newDerived.length > 0) {
+        for (let k = 0; k < newDerived.length; k++) allCons.push(newDerived[k]);
+        propChanged = true;
+      }
+    }
+
+    let fixedMines = 0;
+    const unassigned = [];
+    for (let i = 0; i < FN; i++) {
+      if (val[i] === 1) fixedMines++;
+      else if (val[i] === -1) unassigned.push(i);
+    }
+    if (fixedMines > maxTargetF || fixedMines + unassigned.length < minTargetF) return null;
+    if (unassigned.length === 0) {
+      return buildFullBoard(val);
+    }
+
+    // Build reduced active constraints over unassigned frontier variables
+    const activeCons = [];
+    const activeSeen = new Map();
+    for (let ci = 0; ci < allCons.length; ci++) {
+      const con = allCons[ci];
+      let sum1 = 0;
+      const unk = [];
+      for (let k = 0; k < con.vars.length; k++) {
+        const vi = con.vars[k];
+        if (val[vi] === 1) sum1++;
+        else if (val[vi] === -1) unk.push(vi);
+      }
+      if (unk.length === 0) {
+        if (sum1 !== con.target) return null;
+        continue;
+      }
+      const rem = con.target - sum1;
+      if (rem < 0 || rem > unk.length) return null;
+      const key = unk.join(",");
+      if (activeSeen.has(key)) {
+        if (activeSeen.get(key) !== rem) return null;
+      } else {
+        activeSeen.set(key, rem);
+        activeCons.push({ vars: unk, target: rem });
+      }
+    }
+
+    // Partition unassigned variables into connected components via shared active constraints
+    const varToActiveCons = new Map();
+    for (let i = 0; i < unassigned.length; i++) varToActiveCons.set(unassigned[i], []);
+    for (let ci = 0; ci < activeCons.length; ci++) {
+      const vs = activeCons[ci].vars;
+      for (let k = 0; k < vs.length; k++) varToActiveCons.get(vs[k]).push(ci);
+    }
+
+    const visitedVar = new Set();
+    const visitedCon = new Uint8Array(activeCons.length);
+    const comps = [];
+    for (let i = 0; i < unassigned.length; i++) {
+      const startV = unassigned[i];
+      if (visitedVar.has(startV)) continue;
+      const compVars = [];
+      const compConIdxs = [];
+      const q = [startV];
+      visitedVar.add(startV);
+      for (let qi = 0; qi < q.length; qi++) {
+        const u = q[qi];
+        compVars.push(u);
+        const cList = varToActiveCons.get(u);
+        for (let k = 0; k < cList.length; k++) {
+          const ci = cList[k];
+          if (visitedCon[ci]) continue;
+          visitedCon[ci] = 1;
+          compConIdxs.push(ci);
+          const vs = activeCons[ci].vars;
+          for (let m = 0; m < vs.length; m++) {
+            if (!visitedVar.has(vs[m])) {
+              visitedVar.add(vs[m]);
+              q.push(vs[m]);
+            }
+          }
+        }
+      }
+      const localMap = new Map();
+      for (let k = 0; k < compVars.length; k++) localMap.set(compVars[k], k);
+      const localCons = compConIdxs.map((ci) => ({
+        vars: activeCons[ci].vars.map((v) => localMap.get(v)),
+        target: activeCons[ci].target,
+      }));
+      comps.push({ origVars: compVars, cons: localCons });
+    }
+
+    function trueMinesWitness(comp) {
+      if (!trueMines) return null;
+      const n = comp.origVars.length;
+      const w = new Int8Array(n);
+      for (let i = 0; i < n; i++) {
+        const [r, c] = frontierCells[comp.origVars[i]];
+        w[i] = trueMines[r][c];
+      }
+      for (let ci = 0; ci < comp.cons.length; ci++) {
+        const con = comp.cons[ci];
+        let s = 0;
+        for (let k = 0; k < con.vars.length; k++) s += w[con.vars[k]];
+        if (s !== con.target) return null;
+      }
+      return w;
+    }
+
+    function solveComponent(comp, findAllCounts, preferVal, nodeBudget) {
+      const n = comp.origVars.length;
+      const cons = comp.cons;
+      const cellCons = Array.from({ length: n }, () => []);
+      for (let ci = 0; ci < cons.length; ci++) {
+        const vs = cons[ci].vars;
+        for (let k = 0; k < vs.length; k++) cellCons[vs[k]].push(ci);
+      }
+      const cVal = new Int8Array(n).fill(-1);
+      const consSum = new Int32Array(cons.length);
+      const consUnk = new Int32Array(cons.length);
+      for (let ci = 0; ci < cons.length; ci++) consUnk[ci] = cons[ci].vars.length;
+
+      let firstSol = null;
+      const witnessByCount = findAllCounts ? new Array(n + 1).fill(null) : null;
+      let nodes = 0;
+      const tryOrder = preferVal === 1 ? [1, 0] : [0, 1];
+
+      function assign(vi, v, trail) {
+        cVal[vi] = v;
+        trail.push(vi);
+        let ok = true;
+        const cList = cellCons[vi];
+        for (let k = 0; k < cList.length; k++) {
+          const ci = cList[k];
+          consSum[ci] += v;
+          consUnk[ci]--;
+          if (consSum[ci] > cons[ci].target || consSum[ci] + consUnk[ci] < cons[ci].target) {
+            ok = false;
+          }
+        }
+        return ok;
+      }
+
+      function undo(trail, mark) {
+        while (trail.length > mark) {
+          const vi = trail.pop();
+          const v = cVal[vi];
+          cVal[vi] = -1;
+          const cList = cellCons[vi];
+          for (let k = 0; k < cList.length; k++) {
+            const ci = cList[k];
+            consSum[ci] -= v;
+            consUnk[ci]++;
+          }
+        }
+      }
+
+      function propagate(trail) {
+        let ch = true;
+        while (ch) {
+          ch = false;
+          for (let ci = 0; ci < cons.length; ci++) {
+            if (consUnk[ci] === 0) continue;
+            const rem = cons[ci].target - consSum[ci];
+            if (rem < 0 || rem > consUnk[ci]) return false;
+            if (rem === 0 || rem === consUnk[ci]) {
+              const f = rem === 0 ? 0 : 1;
+              const vs = cons[ci].vars;
+              for (let k = 0; k < vs.length; k++) {
+                const vi = vs[k];
+                if (cVal[vi] === -1) {
+                  if (!assign(vi, f, trail)) return false;
+                  ch = true;
+                }
+              }
+            }
+          }
+        }
+        return true;
+      }
+
+      function dfs(trail, assignedMines, assignedCount) {
+        if ((!findAllCounts && firstSol) || ++nodes > nodeBudget) return;
+        if (findAllCounts) {
+          // Exact subtree range pruning: skip if every achievable mine count here already has a witness
+          const maxM = assignedMines + (n - assignedCount);
+          let allCovered = true;
+          for (let m = assignedMines; m <= maxM; m++) {
+            if (!witnessByCount[m]) { allCovered = false; break; }
+          }
+          if (allCovered) return;
+        }
+
+        // MRV: pick unassigned variable in smallest active constraint (tie-break: highest degree)
+        let pickV = -1;
+        let bestScore = 1e9;
+        let bestDeg = -1;
+        for (let ci = 0; ci < cons.length; ci++) {
+          const u = consUnk[ci];
+          if (u > 0 && u <= bestScore) {
+            const vs = cons[ci].vars;
+            for (let k = 0; k < vs.length; k++) {
+              const vi = vs[k];
+              if (cVal[vi] === -1) {
+                const deg = cellCons[vi].length;
+                if (u < bestScore || deg > bestDeg) {
+                  bestScore = u;
+                  bestDeg = deg;
+                  pickV = vi;
+                }
+              }
+            }
+          }
+        }
+        if (pickV === -1) {
+          for (let i = 0; i < n; i++) {
+            if (cVal[i] === -1) { pickV = i; break; }
+          }
+        }
+        if (pickV === -1) {
+          const copy = Int8Array.from(cVal);
+          if (!firstSol) firstSol = copy;
+          if (findAllCounts && !witnessByCount[assignedMines]) {
+            witnessByCount[assignedMines] = copy;
+          }
+          return;
+        }
+
+        for (let ti = 0; ti < 2; ti++) {
+          const tv = tryOrder[ti];
+          const mark = trail.length;
+          if (assign(pickV, tv, trail) && propagate(trail)) {
+            let nm = assignedMines;
+            let nc = assignedCount;
+            for (let k = mark; k < trail.length; k++) {
+              nm += cVal[trail[k]];
+              nc++;
+            }
+            dfs(trail, nm, nc);
+          }
+          undo(trail, mark);
+          if ((!findAllCounts && firstSol) || nodes > nodeBudget) return;
+        }
+      }
+
+      const trail = [];
+      if (propagate(trail)) {
+        let m = 0;
+        for (let k = 0; k < trail.length; k++) m += cVal[trail[k]];
+        dfs(trail, m, trail.length);
+      }
+      return findAllCounts ? witnessByCount : firstSol;
+    }
+
+    // Fast path: 1 witness per component (reusing trueMines wherever unaffected!)
+    const fastWitnesses = [];
+    let totalFast = fixedMines;
+    for (let j = 0; j < comps.length; j++) {
+      let w = trueMinesWitness(comps[j]);
+      if (!w) w = solveComponent(comps[j], false, 0, 250000);
+      if (!w) return null; // Local contradiction in component j -> provably safe!
+      let cnt = 0;
+      for (let i = 0; i < w.length; i++) cnt += w[i];
+      fastWitnesses.push({ w, cnt });
+      totalFast += cnt;
+    }
+
+    if (totalFast >= minTargetF && totalFast <= maxTargetF) {
+      const fVal = Int8Array.from(val);
+      for (let j = 0; j < comps.length; j++) {
+        const comp = comps[j];
+        const w = fastWitnesses[j].w;
+        for (let i = 0; i < comp.origVars.length; i++) fVal[comp.origVars[i]] = w[i];
+      }
+      return buildFullBoard(fVal);
+    }
+
+    // Exact global-mine-count DP across all components
+    const preferVal = totalFast > maxTargetF ? 0 : 1;
+    const compWitnessMaps = [];
+    for (let j = 0; j < comps.length; j++) {
+      const wArr = solveComponent(comps[j], true, preferVal, 250000);
+      if (!wArr[fastWitnesses[j].cnt]) wArr[fastWitnesses[j].cnt] = fastWitnesses[j].w;
+      const entries = [];
+      for (let m = 0; m < wArr.length; m++) {
+        if (wArr[m]) entries.push({ cnt: m, w: wArr[m] });
+      }
+      compWitnessMaps.push(entries);
+    }
+
+    // Precompute suffix min/max achievable counts for DP pruning
+    const sufMin = new Int32Array(comps.length + 1);
+    const sufMax = new Int32Array(comps.length + 1);
+    for (let j = comps.length - 1; j >= 0; j--) {
+      const entries = compWitnessMaps[j];
+      sufMin[j] = sufMin[j + 1] + entries[0].cnt;
+      sufMax[j] = sufMax[j + 1] + entries[entries.length - 1].cnt;
+    }
+
+    const dpLayers = [new Map([[fixedMines, null]])];
+    for (let j = 0; j < comps.length; j++) {
+      const prev = dpLayers[j];
+      const next = new Map();
+      const entries = compWitnessMaps[j];
+      const remMin = sufMin[j + 1];
+      const remMax = sufMax[j + 1];
+      for (const prevSum of prev.keys()) {
+        for (let ei = 0; ei < entries.length; ei++) {
+          const ns = prevSum + entries[ei].cnt;
+          if (ns + remMin > maxTargetF || ns + remMax < minTargetF) continue;
+          if (!next.has(ns)) next.set(ns, { prevSum, entryIdx: ei });
+        }
+      }
+      dpLayers.push(next);
+      if (next.size === 0) return null;
+    }
+
+    const finalLayer = dpLayers[comps.length];
+    let hitSum = -1;
+    for (const s of finalLayer.keys()) {
+      if (s >= minTargetF && s <= maxTargetF) {
+        hitSum = s;
+        break;
+      }
+    }
+    if (hitSum < 0) return null;
+
+    const fVal = Int8Array.from(val);
+    let curSum = hitSum;
+    for (let j = comps.length - 1; j >= 0; j--) {
+      const step = dpLayers[j + 1].get(curSum);
+      const w = compWitnessMaps[j][step.entryIdx].w;
+      const comp = comps[j];
+      for (let i = 0; i < comp.origVars.length; i++) fVal[comp.origVars[i]] = w[i];
+      curSum = step.prevSum;
+    }
+    return buildFullBoard(fVal);
+  }
+
   window.generateEvilPuzzle = generateEvilPuzzle;
   window.getTargetBoardSize = getTargetBoardSize;
+  window.findEvilCounterexample = findEvilCounterexample;
   window.generateRandomSAT = (seed, difficulty = "hard", gateMode = "4") => {
     const rng = mulberry32((seed || Date.now()) >>> 0);
-    return gateMode === "5"
-      ? generateRandomSAT5Var(rng, difficulty)
-      : generateRandomSAT(rng, difficulty);
+    const chosenMode = gateMode === "mixed" ? pick(rng, ["4", "5", "6"]) : gateMode;
+    const circuitId = pickCompactCircuitId(rng, difficulty, chosenMode);
+    return generateCompactSAT(rng, difficulty, circuitId);
   };
 })();
